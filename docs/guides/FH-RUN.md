@@ -504,6 +504,15 @@ FAILED node can be retried; it keeps its bindings, and the nodes blocked behind 
 Accepted outputs, human decisions and consumed budget stay as they were (a retry costs budget like any call).
 The retry is recorded once in telemetry (`policy.decision`, `kind: NODE_RETRY`) when the run resumes.
 
+### Starting, checking and measuring
+
+- `fh run init --list` / `fh run init <template> [--out file]` copies a ready workflow (plan-review, human-gate,
+  code-change, self-cli, debate, refine-loop) so you do not start from a blank file.
+- `fh run check <workflow>` prints a `->` next step under each warning or error it knows a remedy for; `--json`
+  carries them in `hints`.
+- `fh run report <runId> [--json]` shows tokens, calls and time per node from the run's telemetry, with the
+  biggest lever named (dominant node, output repairs, failed calls, worktree exploration).
+
 ### What an approval is bound to
 
 A human approval is bound to the workflow hash, the resolved binding plans, the risk tier, the reviewed

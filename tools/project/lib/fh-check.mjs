@@ -1,4 +1,5 @@
 import { cliProvider, loadCliRegistry } from './fh-cli-providers.mjs';
+import { hintFor, hintsFor } from './fh-check-hints.mjs';
 import { execFile } from 'node:child_process';
 import { readFile, realpath, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -315,6 +316,7 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
     budget: budget.run ?? null,
     errors,
     warnings,
+    hints: hintsFor([...errors, ...warnings]),
   };
 }
 
@@ -344,8 +346,16 @@ export function formatCheck(report) {
     `approvers: ${report.approvers.trusted.length ? report.approvers.trusted.join(', ') : 'none'}`,
   );
   if (report.budget) lines.push(`budget.run: ${JSON.stringify(report.budget)}`);
-  for (const warning of report.warnings) lines.push(`warning: ${warning}`);
-  for (const error of report.errors) lines.push(`ERROR: ${error}`);
+  for (const warning of report.warnings) {
+    lines.push(`warning: ${warning}`);
+    const hint = hintFor(warning);
+    if (hint) lines.push(`  -> ${hint}`);
+  }
+  for (const error of report.errors) {
+    lines.push(`ERROR: ${error}`);
+    const hint = hintFor(error);
+    if (hint) lines.push(`  -> ${hint}`);
+  }
   lines.push(report.ok ? 'check: OK' : `check: FAILED (${report.errors.length} error(s))`);
   return lines.join('\n');
 }

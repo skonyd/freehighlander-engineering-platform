@@ -165,6 +165,17 @@ if (process.argv[2] === 'run') {
       console.log(parsed.json ? JSON.stringify(thread, null, 2) : audit.formatLineage(thread));
       process.exit(0);
     }
+    if (parsed.command === 'init') {
+      const t = await import('./project/lib/fh-templates.mjs');
+      console.log(t.formatInit(await t.executeFhInit({ parsed, cwd: process.cwd() })));
+      process.exit(0);
+    }
+    if (parsed.command === 'report') {
+      const { executeFhReport, formatReport } = await import('./project/lib/fh-report.mjs');
+      const report = await executeFhReport({ parsed, root });
+      console.log(parsed.json ? JSON.stringify(report, null, 2) : formatReport(report));
+      process.exit(0);
+    }
     if (parsed.command === 'cleanup') {
       const { executeFhCleanup, formatCleanup } = await import('./project/lib/fh-check.mjs');
       console.log(formatCleanup(await executeFhCleanup({ parsed, root })));

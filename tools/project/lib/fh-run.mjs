@@ -30,6 +30,7 @@ import {
 } from '../../../packages/runner/dist/index.js';
 import { cliProvider, loadCliRegistry } from './fh-cli-providers.mjs';
 import { constrainByProjectBudget, recordUsage } from './fh-project-budget.mjs';
+import { parseInitArgs } from './fh-templates.mjs';
 import { createMemoryPort } from './fh-memory.mjs';
 import { createRepoContextPort, loadRepoAccessPolicy, repoAccessFor } from './fh-repo-context.mjs';
 import {
@@ -61,6 +62,8 @@ const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run cleanup <runId> [--force]
        fh run verify <runId>      (offline integrity audit of a run)
        fh run lineage <runId> [--json]
+       fh run init <template> [--out <file>] | fh run init --list   (start from a ready workflow)
+       fh run report <runId> [--json]   (tokens, calls and time per node, with hints)
 
 options:
   --provider mock|openai-compatible   default: mock (offline, deterministic)
@@ -82,7 +85,10 @@ export function parseFhRunArgs(argv) {
   if (argv[0] === 'check') return parseCheckArgs(argv);
   if (argv[0] === 'export-patch') return parseExportArgs(argv);
   if (argv[0] === 'cleanup') return parseCleanupArgs(argv);
-  if (argv[0] === 'verify' || argv[0] === 'lineage') return parseAuditArgs(argv);
+  if (argv[0] === 'init') return parseInitArgs(argv);
+  if (argv[0] === 'verify' || argv[0] === 'lineage' || argv[0] === 'report') {
+    return parseAuditArgs(argv);
+  }
   if (argv[0] === 'reassign') return parseReassignArgs(argv);
   if (argv[0] === 'decide' || argv[0] === 'resume') return parseSubcommand(argv);
   const options = { provider: 'mock', json: false };
@@ -152,7 +158,7 @@ function parseAuditArgs(argv) {
   if (!runId || runId.startsWith('--')) throw new Error(`run id is required\n${USAGE}`);
   const parsed = { command, runId, json: false };
   for (const arg of rest) {
-    if (arg === '--json' && command === 'lineage') parsed.json = true;
+    if (arg === '--json' && (command === 'lineage' || command === 'report')) parsed.json = true;
     else throw new Error(`unknown option ${arg}\n${USAGE}`);
   }
   return parsed;
