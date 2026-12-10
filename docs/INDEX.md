@@ -12,6 +12,7 @@
 ## Planning / Delivery
 - [Roadmap](ROADMAP.md)
 - [PR Roadmap](planning/PR-ROADMAP.md)
+- [Sonraki yol haritası 2026-12](planning/NEXT-ROADMAP-2026-12.md)
 - [FH-04B Zero-Token Core Home](archive/planning/FH-04B-ZERO-TOKEN-CORE-HOME.md)
 - [FH-KUIKA — Kuika-inspired Productization Module](../apps/kuika/docs/ROADMAP.md)
 - [FH-KUIKA Product UX](../apps/kuika/docs/UX.md)
