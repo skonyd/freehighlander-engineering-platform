@@ -2,20 +2,59 @@
 
 > Fikir aşamasından production operasyonuna kadar yazılım yaşam döngüsünü; değiştirilebilir LLM rolleri, deterministik kapılar, insan otoritesi ve tam mühendislik izlenebilirliği ile yöneten AI destekli engineering platformu.
 
+## Hızlı başlangıç
+
+Gereksinim: Node `24.21.x` (`.nvmrc`), npm `11.19.1`.
+
+```bash
+npm ci --ignore-scripts
+npm run build
+
+# 1) Çekirdek akışı çalıştır: workflow -> model -> kapı -> artifact -> telemetri (çevrimdışı, mock sağlayıcı)
+npm run fh -- run examples/workflows/plan-review.yaml --task "Add a /health endpoint"
+
+# 2) Run'ı incele
+npm run inspect:run -- --run <runId>      # çıktıda runId ve tam komut yazar
+npm run dashboard:start                    # salt-okunur dashboard, http://127.0.0.1:4310
+
+# 3) Tüm doğrulama (CI ile aynı)
+npm run verify
+```
+
+Gerçek bir modelle (OpenAI uyumlu uç nokta; yerel Qwen/LM Studio/Ollama dahil):
+
+```bash
+FH_PROVIDER_API_KEY=... npm run fh -- run <workflow> --task "..." \
+  --provider openai-compatible --base-url http://127.0.0.1:1234/v1
+```
+
+Uzak (makine dışı) uç noktalar `INTERNAL` veri için varsayılan olarak **reddedilir**;
+operatör bilinçli olarak `--allow-remote-egress` verebilir. `SECRET` veri uzağa hiç çıkmaz.
+Ayrıntılar: [docs/guides/FH-RUN.md](docs/guides/FH-RUN.md).
+
+## Repo yerleşimi
+
+| Yol                  | Rol                                                                                                                         |
+| -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `packages/*`         | Çekirdek kütüphaneler (contracts, orchestration, model-runtime, governance, telemetry, persistence, runner, SDLC modülleri) |
+| `apps/web`           | Salt-okunur dashboard (çekirdek)                                                                                            |
+| `apps/control-plane` | Yetki (authority) düzlemi ve mutasyon kapıları                                                                              |
+| `apps/kuika`         | **Opsiyonel** FH-KUIKA ürünleştirme modülü; çekirdeğe bağımlı, çekirdek ona bağımlı değil — [README](apps/kuika/README.md)  |
+| `examples/workflows` | Çalıştırılabilir örnek workflow'lar                                                                                         |
+| `docs/`              | Mimari, ADR, güvenlik, yol haritası; biten planlar `docs/archive/` altında                                                  |
+
 ## Durum
 
-Bu repository **FreeHighlander'ın ana ürün repository'sidir** ve ürün kodu ile planning/architecture/governance kontratlarını birlikte taşır.
+Mevcut durumun tek kaynağı [`.freehighlander/state.yaml`](.freehighlander/state.yaml) ve onun okunabilir özeti [PROJECT_STATE.md](PROJECT_STATE.md)'dir; bu bölüm yalnızca özettir.
 
-1 Ekim 2026 itibarıyla:
-
-- FH-00 ve FH-01A tamamlandı.
-- FH-01B1 provisional port ve FH-01B2 final reconciliation tamamlandı; V2 reference **ACCEPTED**.
-- FH-02..FH-19 implementation hattı tamamlandı.
-- FH-20 tamamlandı ve exact onaylı `57761b7b0257c234ad41314343a22dfd53668364` hedefi için V3 authority aktive edildi.
+- FH-00, FH-01A ve FH-01B tamamlandı; V2 referansı kabul edildi (FH-01B2 final reconciliation).
+- FH-02..FH-19 implementation hattı ve FH-20 tamamlandı: exact onaylı hedef için V3 authority aktive edildi.
 - FH-30A..FH-37A authority-neutral SDLC preparation lane tamamlandı.
-- FH-30B..FH-37B authority-bearing execution lane tamamlandı; modüller operasyonel ancak hiçbir capability otomatik aktive edilmez ve tüm mutation yolları capability/policy gate'lerine tabidir.
-- FH-KUIKA post-cutover runtime activation tamamlandı: Workbench EXECUTE, connector invocation ve routine dispatch Core authority gate'lerine bağlı; runtime model failover yalnız availability nedenleriyle çalışır.
-- Pre-cutover hardening hattında data policy, sandbox, retention, SQLite backup/restore, cross-module digital thread, privacy-safe observability, adversarial fail-closed coverage, workspace dependency boundaries, reproducible CI, repository credential/dependency hygiene, tracked-secret leakage gate, 19/19 workspace için ölçülmüş native coverage regression gate ve opaque SecretHandle/EPHEMERAL injection kontratı ve npm lockfile provenance/integrity/install-script gate ve güvenli private vulnerability reporting policy ve deterministic clean-build output integrity gate ve monorepo accidental-publish safety gate ile internal workspace dependency-confusion gate ve workspace package entrypoint integrity gate ve source-to-dist build completeness gate tamamlandı.
+- FH-30B..FH-37B authority-bearing execution lane tamamlandı; hiçbir capability otomatik aktive edilmez.
+- V3 authority operationalization (durable state, exact approval, localhost API, execution gate'leri, audit) tamamlandı.
+- FH-KUIKA post-cutover runtime activation tamamlandı; modül artık `apps/kuika` altında opsiyoneldir.
+- Hardening hattı (veri politikası, sandbox, retention, SQLite yedekleme, secret/dependency/publish kapıları, 21/21 workspace coverage) tamamlandı.
+- Çalıştırılabilir dikey dilim: `fh run` (bkz. Hızlı başlangıç).
 
 Current authority state:
 
@@ -32,6 +71,7 @@ FH-KUIKA runtime activation = COMPLETE / CORE-GATED / DEFAULT DENY
 ```
 
 Accepted external reference:
+
 - `skonyd/creator-marketplace#207` merged at `e4707a3c4267db9d2aadd452782b91045b96724d`
 - direct hardening #209 produced final accepted reference `1a8e215b78a3a5008aae6aae36488b3273733b19`
 - FreeHighlander FH-01B2 reconciliation merged in PR #237; full verify run `36159166117` passed.
@@ -80,6 +120,7 @@ For a fresh clone/model:
 > Repo'yu aç. AGENTS.md ve PROJECT_STATE.md'yi oku. 3'lü modda kaldığımız yerden devam et.
 
 Canonical current-state files:
+
 - `AGENTS.md`
 - `.freehighlander/state.yaml`
 - `PROJECT_STATE.md`
@@ -90,6 +131,7 @@ Canonical current-state files:
 Start from [docs/INDEX.md](docs/INDEX.md).
 
 Important:
+
 - [Roadmap](docs/ROADMAP.md)
 - [PR Roadmap](docs/planning/PR-ROADMAP.md)
 - [Backlog](BACKLOG.md)

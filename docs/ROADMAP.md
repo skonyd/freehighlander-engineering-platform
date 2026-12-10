@@ -77,7 +77,7 @@ NO LLM / NO ProviderAdapter / NO model quota
 
 Delivered capabilities include current work, attention, approvals, structured errors, provider/quota/failover state, time-window token/cost usage, continuity/checkpoint status, findings, freshness semantics, progressive-disclosure UX and optional disabled-by-default deterministic GitHub PR/CI enrichment.
 
-Detailed plan: [FH-04B Zero-Token Core Home](planning/FH-04B-ZERO-TOKEN-CORE-HOME.md).
+Detailed plan: [FH-04B Zero-Token Core Home](archive/planning/FH-04B-ZERO-TOKEN-CORE-HOME.md).
 
 This work is independent of FH-KUIKA and is not blocked by FH-20 while it remains read-only.
 

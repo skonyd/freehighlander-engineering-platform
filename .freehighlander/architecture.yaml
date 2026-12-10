@@ -99,6 +99,11 @@ bounded_contexts:
   optional_modules:
     apps:
       - kuika
+  # Composition layer: wires existing bounded contexts into a runnable flow; owns no domain
+  # state and grants no authority (runner output is data; HUMAN nodes halt the run).
+  composition:
+    packages:
+      - runner
   contracts_rule: shared serialization contracts only, not shared business-domain dumping
 
 authority:

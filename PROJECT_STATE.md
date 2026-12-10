@@ -58,16 +58,16 @@ FH-20 readiness evaluation did not itself grant authority; the explicit exact hu
 
 ## Completed authority-neutral SDLC A-lane
 
-| Work item | Issue / PR | Merge SHA | Contract |
-| --- | --- | --- | --- |
-| FH-30A Planning | #69 / #70 | `6136d736f1db7ca7e121c497f9a99bdc8d2894e9` | 1.1.0 |
-| FH-31A Development | #72 / #73 | `2e713fdc4cd3472aeb7d10d08121499f7c2d425e` | 1.2.0 |
-| FH-32A Testing | #75 / #76 | `2f8e04d7be3928e42312654056ac2474837bf505` | 1.3.0 |
-| FH-33A Security | #78 / #79 | `702df5a77b989b28cec87d81da5a5e53b801e2a2` | 1.4.0 |
-| FH-34A Release | #80 / #81 | `654b55a7ee0020d76d07aaf68e5623b17d710541` | 1.5.0 |
-| FH-35A Operations | #82 / #83 | `0ba195ba63c104a85b78d3b4ae43dc819459eb06` | 1.6.0 |
-| FH-36A Incident | #84 / #85 | `b4250db148537af31ce8d3812890f51f45da447f` | 1.7.0 |
-| FH-37A Engineering Lineage | #86 / #87 | `7fa533eeb92b540892375fe64fd46cf027c46c7f` | 1.8.0 |
+| Work item                  | Issue / PR | Merge SHA                                  | Contract |
+| -------------------------- | ---------- | ------------------------------------------ | -------- |
+| FH-30A Planning            | #69 / #70  | `6136d736f1db7ca7e121c497f9a99bdc8d2894e9` | 1.1.0    |
+| FH-31A Development         | #72 / #73  | `2e713fdc4cd3472aeb7d10d08121499f7c2d425e` | 1.2.0    |
+| FH-32A Testing             | #75 / #76  | `2f8e04d7be3928e42312654056ac2474837bf505` | 1.3.0    |
+| FH-33A Security            | #78 / #79  | `702df5a77b989b28cec87d81da5a5e53b801e2a2` | 1.4.0    |
+| FH-34A Release             | #80 / #81  | `654b55a7ee0020d76d07aaf68e5623b17d710541` | 1.5.0    |
+| FH-35A Operations          | #82 / #83  | `0ba195ba63c104a85b78d3b4ae43dc819459eb06` | 1.6.0    |
+| FH-36A Incident            | #84 / #85  | `b4250db148537af31ce8d3812890f51f45da447f` | 1.7.0    |
+| FH-37A Engineering Lineage | #86 / #87  | `7fa533eeb92b540892375fe64fd46cf027c46c7f` | 1.8.0    |
 
 All A-lane outputs remain evidence/readiness/domain state only. They do not authorize merge, release, deployment, infrastructure mutation or automatic remediation.
 
@@ -75,16 +75,16 @@ All A-lane outputs remain evidence/readiness/domain state only. They do not auth
 
 Issue #436 is implemented through PRs #437–#447.
 
-| Work item | Implementation | Runtime authority |
-| --- | --- | --- |
-| FH-30B Planning | authoritative plan/work-item transitions and execution intents | none by itself |
-| FH-31B Development | real local Git mutation adapter | `GIT_WRITE` |
-| FH-32B Testing | authoritative test orchestration and digest-bound evidence | none by PASS itself |
-| FH-33B Security | scanner evidence + exact human-approved waiver application | no model/scanner self-approval |
-| FH-34B Release | release/deploy/rollback mutation adapter | `RELEASE_DEPLOY` |
-| FH-35B Operations | infrastructure/runbook mutation adapter | `INFRASTRUCTURE_MUTATION` |
-| FH-36B Incident | remediation adapter | `AUTOMATIC_REMEDIATION` plus conditional `INFRASTRUCTURE_MUTATION` |
-| FH-37B Engineering Lineage | durable mutation lineage journal | none by itself |
+| Work item                  | Implementation                                                 | Runtime authority                                                  |
+| -------------------------- | -------------------------------------------------------------- | ------------------------------------------------------------------ |
+| FH-30B Planning            | authoritative plan/work-item transitions and execution intents | none by itself                                                     |
+| FH-31B Development         | real local Git mutation adapter                                | `GIT_WRITE`                                                        |
+| FH-32B Testing             | authoritative test orchestration and digest-bound evidence     | none by PASS itself                                                |
+| FH-33B Security            | scanner evidence + exact human-approved waiver application     | no model/scanner self-approval                                     |
+| FH-34B Release             | release/deploy/rollback mutation adapter                       | `RELEASE_DEPLOY`                                                   |
+| FH-35B Operations          | infrastructure/runbook mutation adapter                        | `INFRASTRUCTURE_MUTATION`                                          |
+| FH-36B Incident            | remediation adapter                                            | `AUTOMATIC_REMEDIATION` plus conditional `INFRASTRUCTURE_MUTATION` |
+| FH-37B Engineering Lineage | durable mutation lineage journal                               | none by itself                                                     |
 
 Cross-module E2E acceptance passed in PR #445 and GUI/status reconciliation completed in PR #446. The implementation is operational, but canonical requested and active capability sets remain empty. No B-lane module auto-activates authority.
 
@@ -172,6 +172,12 @@ Canonical critical capability state remains `DENY` with no requested or active c
 
 #147 Full Auto Mode and #149 Token Economy Mode are complete. FH-KUIKA preparation is complete through FH-KUIKA-10, including the single-tenant enterprise identity boundary from ADR-0023. FH-20 is now applied, but live OIDC/session enforcement, active approval delegation and multi-tenant persistence remain separately deferred. The operator authority selector exposes Code/Git, Release/Deploy, Infrastructure and Automatic Remediation independently; all remain default DENY and currently unselected. Full Auto remains independently OFF/SHADOW by default.
 
+## Runnable slice and module boundary
+
+- `npm run fh -- run <workflow> --task "..."` executes a workflow end to end (see `docs/guides/FH-RUN.md`); model output remains data, HUMAN nodes halt, remote egress is policy-gated.
+- FH-KUIKA lives in the optional `apps/kuika` workspace. The core never depends on it (enforced by `check:dependencies`).
+- Completed planning records moved to `docs/archive/`.
+
 ## Next action
 
 - preserve the accepted V2 reference at `1a8e215b78a3a5008aae6aae36488b3273733b19`;
@@ -185,6 +191,7 @@ Canonical critical capability state remains `DENY` with no requested or active c
 ## Canonical sources
 
 Precedence remains:
+
 1. accepted ADRs;
 2. `.freehighlander/state.yaml`;
 3. this file;

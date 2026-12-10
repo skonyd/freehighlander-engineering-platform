@@ -21,7 +21,7 @@ profiles:
       - docs/INDEX.md
       - docs/ROADMAP.md
       - docs/planning/PR-ROADMAP.md
-      - docs/planning/DISCUSSION-AGENDA.md
+      - docs/archive/planning/DISCUSSION-AGENDA.md
       - docs/project/REQUIREMENTS.md
       - docs/project/NON-FUNCTIONAL-REQUIREMENTS.md
       - docs/project/RISK-REGISTER.md

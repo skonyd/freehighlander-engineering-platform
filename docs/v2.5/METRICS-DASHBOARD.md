@@ -84,7 +84,7 @@ last checkpoint, active work item, remote state, resume health.
 
 The FH-04 telemetry dashboard remains the detailed observability foundation.
 
-The default Home evolution is planned in [FH-04B Zero-Token Core Home](../planning/FH-04B-ZERO-TOKEN-CORE-HOME.md).
+The default Home evolution is planned in [FH-04B Zero-Token Core Home](../archive/planning/FH-04B-ZERO-TOKEN-CORE-HOME.md).
 
 Non-negotiable rule:
 
