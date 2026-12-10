@@ -1,4 +1,5 @@
 import { cliProvider, loadCliRegistry } from './fh-cli-providers.mjs';
+import { hintFor, hintsFor } from './fh-check-hints.mjs';
 import { execFile } from 'node:child_process';
 import { readFile, realpath, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,10 +14,15 @@ import {
   evaluateProviderEgress,
   parseDataPolicyYaml,
 } from '../../../packages/governance/dist/index.js';
-import { openFileCircuitStore, readRunState } from '../../../packages/runner/dist/index.js';
+import {
+  REPO_ACCESS_RANK as RANK,
+  openFileCircuitStore,
+  readRunState,
+} from '../../../packages/runner/dist/index.js';
 import { committedTrustRoot, loadTrust } from './fh-approver.mjs';
 import { isLocalEndpoint, loadWorkflowFile, providerApiKey } from './fh-run.mjs';
 import { createMemoryPort } from './fh-memory.mjs';
+import { loadRepoAccessPolicy, repoAccessFor } from './fh-repo-context.mjs';
 import { loadCommandRegistry } from './fh-workspace.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -229,6 +235,44 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
       );
   }
 
+  // repository snapshots requested by nodes: every provider that could serve the role must be allowed
+  if (Object.keys(spec.repoContexts).length > 0) {
+    const access = repoAccessFor(await loadRepoAccessPolicy(root));
+    const cliRegistry = await loadCliRegistry(root);
+    for (const nodeId of Object.keys(spec.repoContexts)) {
+      const roleName = workflow.nodes.find((node) => node.id === nodeId)?.role;
+      const role = spec.roles[roleName];
+      const providerIds = role?.bindings?.length
+        ? role.bindings.map((id) => spec.bindings[id]?.provider)
+        : [undefined];
+      for (const providerId of providerIds) {
+        const definition = providerId === undefined ? undefined : spec.providers[providerId];
+        const key =
+          definition?.type === 'cli' && definition.cli ? definition.cli : (providerId ?? 'default');
+        const wantedMode = spec.repoContexts[nodeId].mode;
+        const granted = access(key);
+        if ((RANK[granted] ?? 0) < RANK[wantedMode]) {
+          errors.push(
+            `node ${nodeId}: provider "${key}" may not receive ${wantedMode} repository access (set providers.${key}.mode: ${wantedMode} in .freehighlander/repo-access.yaml)`,
+          );
+        } else if (wantedMode === 'worktree-read' || wantedMode === 'worktree-write') {
+          const entry = cliRegistry[definition?.cli ?? ''];
+          const field = wantedMode === 'worktree-write' ? 'worktreeWriteArgs' : 'worktreeReadArgs';
+          if (definition?.type !== 'cli' || !entry?.[field]) {
+            errors.push(
+              `node ${nodeId}: provider "${key}" has no ${wantedMode === 'worktree-write' ? 'worktree_write_args' : 'worktree_read_args'} profile in .freehighlander/cli-providers.yaml`,
+            );
+          }
+          if (wantedMode === 'worktree-write' && spec.roles[roleName]?.output?.type !== 'changes') {
+            errors.push(
+              `node ${nodeId}: worktree-write needs the role to declare output: { type: changes }`,
+            );
+          }
+        }
+      }
+    }
+  }
+
   // circuits
   let openCircuits = [];
   try {
@@ -272,6 +316,7 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
     budget: budget.run ?? null,
     errors,
     warnings,
+    hints: hintsFor([...errors, ...warnings]),
   };
 }
 
@@ -301,8 +346,16 @@ export function formatCheck(report) {
     `approvers: ${report.approvers.trusted.length ? report.approvers.trusted.join(', ') : 'none'}`,
   );
   if (report.budget) lines.push(`budget.run: ${JSON.stringify(report.budget)}`);
-  for (const warning of report.warnings) lines.push(`warning: ${warning}`);
-  for (const error of report.errors) lines.push(`ERROR: ${error}`);
+  for (const warning of report.warnings) {
+    lines.push(`warning: ${warning}`);
+    const hint = hintFor(warning);
+    if (hint) lines.push(`  -> ${hint}`);
+  }
+  for (const error of report.errors) {
+    lines.push(`ERROR: ${error}`);
+    const hint = hintFor(error);
+    if (hint) lines.push(`  -> ${hint}`);
+  }
   lines.push(report.ok ? 'check: OK' : `check: FAILED (${report.errors.length} error(s))`);
   return lines.join('\n');
 }

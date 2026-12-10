@@ -233,6 +233,16 @@ export interface ProviderRequest {
   readonly model: string;
   readonly effort?: string;
   readonly timeoutMs: number;
+  /**
+   * Read-only export of the repository (already filtered by the harness). Only providers that declare
+   * a read-only workspace profile (CLI `worktree_read_args`) may receive it; others refuse the call.
+   */
+  readonly readOnlyWorkspace?: string;
+  /**
+   * Scratch copy of the filtered repository the tool may edit (`worktree_write_args` profile). The harness
+   * turns what changed there into the node's proposed changes; nothing is applied to the real repo.
+   */
+  readonly writableWorkspace?: string;
 }
 
 export interface ProviderResponse {

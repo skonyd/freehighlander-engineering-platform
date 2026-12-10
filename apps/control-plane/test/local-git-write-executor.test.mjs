@@ -31,6 +31,7 @@ async function fixture(t, accessMode = 'MUTABLE_IMPLEMENTATION') {
   const runtimeRoot = path.join(root, 'runtime');
   await mkdir(repositoryRoot, { recursive: true });
   await git(repositoryRoot, ['init']);
+  await git(repositoryRoot, ['config', 'core.autocrlf', 'false']); // tests compare exact bytes
   await git(repositoryRoot, ['config', 'user.email', 'seed@example.invalid']);
   await git(repositoryRoot, ['config', 'user.name', 'Seed']);
   await writeFile(path.join(repositoryRoot, 'tracked.txt'), 'one\n', 'utf8');
@@ -362,7 +363,11 @@ test('forged workspace path identities fail before mutation', async (t) => {
   );
 
   const symlinkPath = path.join(fx.root, 'workspace-link');
-  await symlink(fx.handle.workspacePath, symlinkPath, 'dir');
+  await symlink(
+    fx.handle.workspacePath,
+    symlinkPath,
+    process.platform === 'win32' ? 'junction' : 'dir',
+  ); // junctions need no privilege on Windows
   const symlinkHandle = { ...fx.handle, workspacePath: symlinkPath };
   const symlinkExecutor = createGatedLocalGitWriteExecutor(fx.gate, symlinkHandle, {
     authorName: 'Operator',

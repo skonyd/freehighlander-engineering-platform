@@ -71,10 +71,16 @@ test('missing empty or symlinked dist outputs fail closed', async () => {
     await assert.rejects(() => buildOutputManifest(root, ['packages/empty']), /empty dist output/);
 
     await mkdir(path.join(root, 'packages', 'linked'), { recursive: true });
-    await symlink(
-      path.join(root, 'packages', 'empty', 'dist'),
-      path.join(root, 'packages', 'linked', 'dist'),
-    );
+    try {
+      await symlink(
+        path.join(root, 'packages', 'empty', 'dist'),
+        path.join(root, 'packages', 'linked', 'dist'),
+      );
+    } catch (error) {
+      // Creating symlinks needs a privilege on Windows; the missing/empty cases above already ran.
+      if (error.code === 'EPERM') return;
+      throw error;
+    }
     await assert.rejects(() => buildOutputManifest(root, ['packages/linked']), /real directory/);
   } finally {
     await rm(root, { recursive: true, force: true });

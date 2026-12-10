@@ -119,6 +119,25 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`
 
+## Pilot 1.8 sonuçları ve sıradakiler (2026-12-10, dal `pilot/1.8`, draft PR #505)
+
+Uçtan uca pilot koştu (Claude Code planlar/inceler, Codex yazar, gerçek testler, imzalı onay): `check:packaging` ve
+`countFailingWorkspaces` değişiklikleri bu hatla üretildi. Bulgular ve kapananlar:
+
+- [x] Kodlayıcı repoyu görmüyordu → `repoContext` (Faz A): harness, commit'li `HEAD`'den salt-okunur anlık görüntü verir;
+      kimin alabileceğini `.freehighlander/repo-access.yaml` belirler (varsayılan `none`, yedekler dahil fail-closed).
+- [x] İnceleyici test çıktısını görmüyordu → pilot workflow'una `test → review` kenarı eklendi.
+- [x] Rol/model devri → `fh run reassign` (workflow hash'i değişmez, bağımsızlık yeniden doğrulanır, biten iş/onay yeniden yazılmaz).
+- [x] Pilot komutları `commands.pilot.yaml`'a ayrıldı (varsayılan `commands.yaml` değişmedi).
+- [ ] Faz B: CLI sağlayıcılar için `worktree-read` / `worktree-write` (kendi araçlarıyla izole worktree'yi okur/yazar; push yok).
+- [ ] Faz C: ayarları arayüzden yönetme (yetki GUI'si üzerinden, insan onayı + audit; dashboard salt-okunur kalır).
+- [ ] Hash kapsamı: `repoContext`/`memory` yolları workflow hash'ine girmiyor.
+- [ ] Resume düşmüş düğümü yeniden denemiyor (yalnızca `reassign` ile sıfırlanıyor); `--retry <node>` düşünülebilir.
+- [ ] Çok platformluluk (Windows/macOS): `.gitattributes` + `.editorconfig`, ortak süreç başlatma yardımcısı (`.cmd`/`.exe`),
+      CI matrisi, Windows'ta düşen ~12 test. Önce Linux; bu ertelendi.
+- [ ] `main`'e almadan önce demo onaylayıcı güven deposu commit'i (`.freehighlander/approvers.json`) dal dışında bırakılmalı.
+- [ ] Hedef 1 ölçümü: aynı 5 görev, bu hat vs tek ajan (başarı oranı, token, süre).
+
 ## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %90
 
 - [x] 1.1 Orkestrasyon çekirdeği (`fh run`)
@@ -135,3 +154,9 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [x] 2.1 DEBATE düğümü (bağımsız tur 0, unanimous/majority/adjudicator, insana yükseltme) - [x] 2.2 Ortak bağlam/bellek (insan imzalı proje belleği) - [ ] 2.3 LOOP (bitti) - [ ] 2.4 Model quorum - [ ] 2.5 Lineage/replay (verify + lineage bitti; tam replay açık)
 
 FH-KUIKA bu iki hedeften sonra, opsiyonel olarak ele alınır.
+- Faz B tamam (worktree-read), Faz C CLI tarafı tamam (`fh repo-access set/show/log`, imzalı + zincirli audit). Kalan: web arayüzünde ayar ekranı (`fh-repo-access.mjs` fonksiyonlarını çağırmalı), `worktree-write`.
+- `repoContext`/`memory` ayarları artık `contextHash` ile run state'e bağlı; resume sırasında değişirse reddedilir (workflow hash'ine dahil edilmesi orchestration motorunu değiştireceği için ayrı bırakıldı).
+- `--retry` yerine `fh run reassign <runId> --role <rol> --reason ...` (`--to` verilmezse mevcut binding'lerle yeniden dener) eklendi.
+- Web: `fh dashboard` salt-okunur `/repo-access` sayfası eklendi (politika + doğrulanmış imzalı değişiklik günlüğü). Değiştirme yetkisi bilerek CLI'da (imza/parola); arayüzden yazma ancak bir yetki akışı tasarlanınca.
+- `worktree-write` tamam (Codex/Claude kendi scratch kopyasında düzenler, harness değişen dosyaları `changes` olarak toplar). Gerçek koşuda Codex 3 dosya üretti, install+test geçti. Kalan: Windows/macOS profilleri, bütçe/token ölçümü (claude Read turları pahalı), benchmark.
+- `main` için hazır kesim: dal `pilot/1.8-main-ready` (demo onaylayıcı güven kökü ve demo imzalı audit kaydı çıkarılmış, codex worktree-read). Birleştirme kullanıcı onayı bekliyor; PR açılmadı.

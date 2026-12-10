@@ -2,7 +2,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { discoverWorkspacePackages } from './lib/dependency-boundaries.mjs';
-import { analyzeWorkspaceEntrypoints } from './lib/workspace-entrypoints.mjs';
+import {
+  analyzeWorkspaceEntrypoints,
+  countFailingWorkspaces,
+} from './lib/workspace-entrypoints.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 
@@ -21,6 +24,7 @@ const result = await analyzeWorkspaceEntrypoints(workspaces);
 if (!result.valid) {
   console.error('Workspace entrypoint check FAIL');
   for (const error of result.errors) console.error(`- ${error}`);
+  console.error(`${countFailingWorkspaces(result.errors)} workspace(s) with entrypoint problems`);
   process.exit(1);
 }
 

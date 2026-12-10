@@ -32,6 +32,7 @@ export {
 } from './spec.js';
 export {
   buildNodeApprovalRequest,
+  contextBindingOf,
   evidenceHashOf,
   recordOperatorDecision,
   type NodeApprovalContext,
@@ -138,3 +139,35 @@ export {
   type MemoryVerification,
   type MemoryView,
 } from './memory.js';
+
+export {
+  DEFAULT_REPO_CONTEXT_BYTES,
+  MAX_REPO_CONTEXT_BYTES,
+  MAX_REPO_CONTEXT_PATHS,
+  MIN_REPO_CONTEXT_BYTES,
+  normalizeRepoContextPath,
+  renderRepoContextBlock,
+  renderWorkspaceNotice,
+  REPO_ACCESS_RANK,
+  sha256Hex,
+  type RepoAccessMode,
+  type RepoAccessPolicy,
+  type RepoContextFile,
+  type RepoContextKind,
+  type RepoContextOmitReason,
+  type RepoContextPort,
+  type RepoContextSelection,
+  type RepoContextSpec,
+  type RepoWorkspaceHandle,
+} from './repo-context.js';
+
+export {
+  MIN_REASSIGN_REASON_CHARS,
+  applyRoleOverrides,
+  createNodeRetry,
+  createRoleOverride,
+  reassignRoleInState,
+  retryNodeInState,
+  type NodeRetry,
+  type RoleOverride,
+} from './reassign.js';

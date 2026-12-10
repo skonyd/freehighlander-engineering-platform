@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { analyzeWorkspaceEntrypoints, collectEntrypoints } from '../lib/workspace-entrypoints.mjs';
+import {
+  analyzeWorkspaceEntrypoints,
+  collectEntrypoints,
+  countFailingWorkspaces,
+} from '../lib/workspace-entrypoints.mjs';
 
 async function fixture(manifest, files = []) {
   const root = await mkdtemp(path.join(tmpdir(), 'freehighlander-entrypoints-'));
@@ -152,4 +156,41 @@ test('directory entrypoints and non-ESM manifests fail closed', async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('counts workspace names in manifest errors', () => {
+  assert.equal(countFailingWorkspaces(['workspace a must remain type=module']), 1);
+});
+
+test('counts scoped workspace names in target errors', () => {
+  assert.equal(
+    countFailingWorkspaces([
+      '@freehighlander/b: entrypoint target does not exist: ./dist/index.js',
+    ]),
+    1,
+  );
+});
+
+test('counts each workspace once across both error formats', () => {
+  assert.equal(
+    countFailingWorkspaces([
+      'workspace a must remain type=module',
+      'workspace a must declare a types entrypoint',
+      'a: entrypoint target does not exist: ./dist/index.js',
+      'b: entrypoint target must be a file: ./dist/index.js',
+    ]),
+    2,
+  );
+});
+
+test('ignores unrelated errors', () => {
+  assert.equal(countFailingWorkspaces(['something unrelated happened']), 0);
+  assert.equal(
+    countFailingWorkspaces(['something unrelated happened', 'workspace a must remain type=module']),
+    1,
+  );
+});
+
+test('returns zero for an empty error list', () => {
+  assert.equal(countFailingWorkspaces([]), 0);
 });

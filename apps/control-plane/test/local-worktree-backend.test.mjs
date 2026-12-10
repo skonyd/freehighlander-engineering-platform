@@ -33,6 +33,7 @@ async function createFixture(t) {
   await mkdir(repositoryRoot, { recursive: true });
 
   await git(repositoryRoot, ['init']);
+  await git(repositoryRoot, ['config', 'core.autocrlf', 'false']); // tests compare exact bytes
   await git(repositoryRoot, ['config', 'user.email', 'test@example.invalid']);
   await git(repositoryRoot, ['config', 'user.name', 'FreeHighlander Test']);
 
@@ -210,14 +211,23 @@ test('filesystem backend contains reads and writes and snapshots tracked plus un
 
   const outside = path.join(fixture.root, 'outside.txt');
   await writeFile(outside, 'outside', 'utf8');
-  await symlink(outside, path.join(handle.workspacePath, 'linked.txt'));
+  try {
+    await symlink(outside, path.join(handle.workspacePath, 'linked.txt'));
+  } catch (error) {
+    if (error.code === 'EPERM') return; // file symlinks need a privilege on Windows
+    throw error;
+  }
   await assert.rejects(() => backend.readText(handle, 'linked.txt'), /symbolic links/);
   await assert.rejects(() => backend.writeText(handle, 'linked.txt', 'x', 10), /symbolic links/);
 
   const outsideDirectory = path.join(fixture.root, 'outside-dir');
   await mkdir(outsideDirectory);
   await writeFile(path.join(outsideDirectory, 'secret.txt'), 'secret', 'utf8');
-  await symlink(outsideDirectory, path.join(handle.workspacePath, 'linked-dir'));
+  await symlink(
+    outsideDirectory,
+    path.join(handle.workspacePath, 'linked-dir'),
+    process.platform === 'win32' ? 'junction' : 'dir',
+  );
   await assert.rejects(() => backend.readText(handle, 'linked-dir/secret.txt'), /symbolic links/);
 });
 
@@ -577,7 +587,11 @@ test('reattach rejects canonical-path substitution and nested Git takeover', asy
     const input = descriptor(fixture.revision, { workspaceId: 'workspace-symlink' });
     const handle = await backend.create(input, fixture.repositoryRoot);
     await rm(handle.workspacePath, { recursive: true, force: true });
-    await symlink(fixture.repositoryRoot, handle.workspacePath, 'dir');
+    await symlink(
+      fixture.repositoryRoot,
+      handle.workspacePath,
+      process.platform === 'win32' ? 'junction' : 'dir',
+    );
     await assert.rejects(() => backend.reattach(input), /canonicalization mismatch/);
   }
 

@@ -1,0 +1,1 @@
+`slugify` in src/slugify.mjs drops digits and can leave repeated or leading/trailing dashes. Fix it: lowercase, keep a-z and 0-9, collapse every other run of characters into one dash, no leading/trailing dash. Make `node --test` pass.

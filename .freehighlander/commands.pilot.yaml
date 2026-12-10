@@ -1,0 +1,40 @@
+# Pilot registry (use with: fh run ... --commands .freehighlander/commands.pilot.yaml). Kept apart from
+# commands.yaml so the shipped default registry and its tests stay unchanged.
+# Operator-owned registry of commands that workflow COMMAND nodes may run (`run` action).
+# Workflow files and model output can only reference ids defined here; they can never supply an
+# executable or arguments. Commands run without a shell, inside the isolated worktree, with only the
+# allowlisted environment variables. Changes to this file are covered by CODEOWNERS review.
+schema_version: 1
+
+commands:
+  # Harmless default so the shipped examples run anywhere; replace with your project's checks, e.g.
+  #   test:      { executable: npm, args: [test] }
+  #   typecheck: { executable: npm, args: [run, typecheck] }
+  check: { executable: git, args: [status, --short] }
+  # Pilot 1.8: the isolated worktree has no node_modules, so install first, then run the packaging tests.
+  install: { executable: npm, args: [ci, --ignore-scripts, --no-audit, --no-fund] }
+  test:
+    executable: node
+    args:
+      - --test
+      - tools/project/test/build-completeness.test.mjs
+      - tools/project/test/build-integrity.test.mjs
+      - tools/project/test/publish-safety.test.mjs
+      - tools/project/test/workspace-entrypoints.test.mjs
+      - tools/project/test/workspace-resolution.test.mjs
+
+inherited_env: [PATH, HOME]
+
+# Identity for commits made by `commit` nodes (those also need the GIT_WRITE capability to be ACTIVE;
+# it is default-deny and enabled by you through the authority UI). Uncomment to allow commit nodes:
+# git_author: { name: "FreeHighlander", email: "fh@example.com" }
+
+# The most a run may change in the workspace. Violations fail the `diff` node (fail-closed).
+change_budget:
+  allowedPathPrefixes: [tools/, package.json, docs/]
+  forbiddenPathPrefixes: [.git/, .github/, .freehighlander/, node_modules/]
+  maxChangedFiles: 20
+  maxAddedLines: 2000
+  maxDeletedLines: 2000
+  allowBinary: false
+  allowGenerated: false

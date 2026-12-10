@@ -1,0 +1,1 @@
+`parseLine(line)` in src/csv.mjs splits a CSV line on commas, but must respect double-quoted fields (commas inside quotes are data; "" inside quotes is a literal quote). Fix it; `node --test` must pass.

@@ -36,6 +36,49 @@ if (process.argv[2] === 'memory') {
   }
 }
 
+if (process.argv[2] === 'dashboard') {
+  try {
+    const web = await import('../apps/web/dist/index.js');
+    const { createRepoAccessModule } = await import('./project/lib/fh-dashboard.mjs');
+    const { findRepoRoot } = await import('./project/lib/state.mjs');
+    const root = await findRepoRoot();
+    const started = await web.startDashboardServer({
+      modules: [createRepoAccessModule({ root, web })],
+    });
+    console.log(
+      `FreeHighlander dashboard (read-only): ${started.url}  (repo access: ${started.url}/repo-access)`,
+    );
+  } catch (error) {
+    console.error(
+      `FreeHighlander fh dashboard FAIL: ${error instanceof Error ? error.message : error}`,
+    );
+    process.exit(1);
+  }
+  await new Promise(() => {}); // keep serving; the open server holds the event loop
+}
+
+if (process.argv[2] === 'repo-access') {
+  try {
+    const access = await import('./project/lib/fh-repo-access.mjs');
+    const { findRepoRoot } = await import('./project/lib/state.mjs');
+    const parsed = access.parseRepoAccessArgs(process.argv.slice(3));
+    const root = await findRepoRoot();
+    console.log(
+      parsed.command === 'set'
+        ? access.formatRepoAccessSet(await access.executeRepoAccessSet({ parsed, root }))
+        : parsed.command === 'log'
+          ? access.formatRepoAccessLog(await access.verifyRepoAccessLog(root))
+          : access.formatRepoAccessShow(await access.executeRepoAccessShow({ root })),
+    );
+    process.exit(0);
+  } catch (error) {
+    console.error(
+      `FreeHighlander fh repo-access FAIL: ${error instanceof Error ? error.message : error}`,
+    );
+    process.exit(1);
+  }
+}
+
 if (process.argv[2] === 'approver') {
   try {
     const {
@@ -122,6 +165,17 @@ if (process.argv[2] === 'run') {
       console.log(parsed.json ? JSON.stringify(thread, null, 2) : audit.formatLineage(thread));
       process.exit(0);
     }
+    if (parsed.command === 'init') {
+      const t = await import('./project/lib/fh-templates.mjs');
+      console.log(t.formatInit(await t.executeFhInit({ parsed, cwd: process.cwd() })));
+      process.exit(0);
+    }
+    if (parsed.command === 'report') {
+      const { executeFhReport, formatReport } = await import('./project/lib/fh-report.mjs');
+      const report = await executeFhReport({ parsed, root });
+      console.log(parsed.json ? JSON.stringify(report, null, 2) : formatReport(report));
+      process.exit(0);
+    }
     if (parsed.command === 'cleanup') {
       const { executeFhCleanup, formatCleanup } = await import('./project/lib/fh-check.mjs');
       console.log(formatCleanup(await executeFhCleanup({ parsed, root })));
@@ -140,6 +194,11 @@ if (process.argv[2] === 'run') {
     }
     if (parsed.command === 'circuits') {
       console.log(formatCircuits(await executeFhCircuits({ parsed, root })));
+      process.exit(0);
+    }
+    if (parsed.command === 'reassign') {
+      const { executeFhReassign, formatReassign } = await import('./project/lib/fh-run.mjs');
+      console.log(formatReassign(await executeFhReassign({ parsed, root })));
       process.exit(0);
     }
     if (parsed.command === 'decide') {

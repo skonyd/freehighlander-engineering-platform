@@ -439,6 +439,129 @@ Claude Code with tools/skills/MCP disabled ≈ 0.4k, Antigravity ≈ 10k, Codex 
 agentically). Prefer Claude Code for short planning/review calls and spend Codex/agy calls on substantial work.
 Demos: `examples/workflows/subscription-duo.yaml`, `subscription-trio-debate.yaml`.
 
+## Repository context for MODEL nodes (snapshot access)
+
+By default a model never sees the repository: subscription CLIs run in an empty scratch directory. A MODEL
+node can ask for a **read-only snapshot** instead:
+
+```yaml
+- { id: code, kind: MODEL, role: coder, repoContext: { paths: [src/index.ts, src/lib/], maxBytes: 65536 } }
+```
+
+- The **harness** reads the files (never the model), from the committed `HEAD` of `--repo`, so the revision is
+  reproducible. It works for any provider, including offline / isolated / air-gapped models that cannot reach
+  git or the network. Paths are plain repository-relative files, or directories ending in `/` (no globs, no `..`).
+- Content is quoted as untrusted data. Binary, oversized, env/key files, `.git/`, `.freehighlander/`,
+  `node_modules/`, `dist/` and anything matching a secret pattern are left out and reported as omitted.
+- The **operator** decides who may receive it, in `.freehighlander/repo-access.yaml` (workflows cannot widen it):
+  `providers.<id>.mode: none|snapshot`, key = cli registry id for `type: cli`, else the provider id. Default is
+  `none`. A node fails closed unless every provider that could serve its role (fallbacks included) is allowed.
+  Remote providers still need the signed egress override like any other data.
+- Telemetry (`context.packet.built`, `kind: repo-snapshot`) records the revision and each file's hash and size,
+  never the content. `fh run check` reports a provider that may not receive the context.
+
+### `mode: worktree-read` (the provider's own read tools)
+
+```yaml
+- { id: plan, kind: MODEL, role: planner, repoContext: { mode: worktree-read, paths: [src/] } }
+```
+
+The provider's CLI runs with a **filtered, read-only export** of the committed tree as its working directory and
+explores it with its own read tools (`paths` are only a "start here" hint). It never sees `.git`, cannot write,
+run a shell/git or reach the network: the operator registers a read-only tool profile per CLI as
+`worktree_read_args` in `.freehighlander/cli-providers.yaml` (Claude Code: `Read,Grep,Glob` only; Codex: its
+read-only sandbox), and grants `providers.<id>.mode: worktree-read` in `repo-access.yaml` (implies `snapshot`).
+
+- The export applies the same filters as snapshots (denied paths, env/key files, secret patterns, binaries, size
+  caps `workspaceMax*`), is removed after the node, and its `treeHash` + file count are recorded in telemetry
+  (`kind: repo-worktree`), so the exact tree a model could read is auditable.
+- A provider without a `worktree_read_args` profile refuses the call; `fh run check` reports it before the run.
+
+### `mode: worktree-write` (the provider edits a scratch copy)
+
+```yaml
+roles:
+  coder: { bindings: [coder-codex], output: { type: changes } }
+nodes:
+  - { id: code, kind: MODEL, role: coder, repoContext: { mode: worktree-write, paths: [src/] } }
+```
+
+The same filtered export, but writable and thrown away afterwards. The CLI runs with a registered
+`worktree_write_args` profile (Claude Code: `Read,Grep,Glob,Edit,Write`, no shell; Codex: `workspace-write`
+sandbox with the network off). When the tool finishes, the harness collects the added/changed files and uses
+**that** as the node's `changes` reply (the model's own text is ignored), so everything downstream is unchanged:
+change budget, `apply-changes` in the isolated git worktree, registered tests, review, signed human approval.
+
+- Requires `output: { type: changes }` on the role and `providers.<id>.mode: worktree-write` in
+  `repo-access.yaml` (a stronger grant covers weaker requests). Set it with `fh repo-access set`.
+- Collection fails closed: deletions, symlinks, binary/oversized files, secret-looking content, and any path
+  the export withheld or that is denied (`.git/`, `.freehighlander/`, env/key files) are refused, as is an
+  empty edit. Telemetry records `kind: repo-worktree-write` with the base revision and tree hash.
+- Nothing is ever written to the real repository by this mode.
+
+To retry **one node** instead of a whole role: `fh run reassign <runId> --node <node id> --reason "..."`. Only a
+FAILED node can be retried; it keeps its bindings, and the nodes blocked behind it become runnable again.
+Accepted outputs, human decisions and consumed budget stay as they were (a retry costs budget like any call).
+The retry is recorded once in telemetry (`policy.decision`, `kind: NODE_RETRY`) when the run resumes.
+
+### Starting, checking and measuring
+
+- `fh run init --list` / `fh run init <template> [--out file]` copies a ready workflow (plan-review, human-gate,
+  code-change, self-cli, debate, refine-loop) so you do not start from a blank file.
+- `fh run check <workflow>` prints a `->` next step under each warning or error it knows a remedy for; `--json`
+  carries them in `hints`.
+- `fh run report <runId> [--json]` shows tokens, calls and time per node from the run's telemetry, with the
+  biggest lever named (dominant node, output repairs, failed calls, worktree exploration).
+
+### What an approval is bound to
+
+A human approval is bound to the workflow hash, the resolved binding plans, the risk tier, the reviewed
+outputs and — for workflows that use `repoContext` or `memory` — a `contextHash` over those per-node settings.
+Widening a node's `paths` or memory tags after the run started makes `resume` refuse (`contextHash`) and any
+earlier decision stale. Workflows without those settings keep exactly the request hash they always had.
+The signed egress override is still bound to the workflow hash only; what a node may read is limited by
+`repo-access.yaml` and the data policy, not by that override.
+
+### Viewing repository access: `fh dashboard`
+
+`fh dashboard` starts the read-only dashboard (default `127.0.0.1:4310`, `FREEHIGHLANDER_PORT` to change) with a
+`/repo-access` page and `/api/repo-access` JSON: the effective per-provider modes, limits, and the signed change
+log with its verification status. The dashboard cannot change anything; changes stay a signed CLI decision.
+
+### Retrying a failed role
+
+`fh run reassign <runId> --role <role> --reason "..."` without `--to` keeps the role's current bindings and only
+makes its failed nodes (and the nodes blocked behind them) runnable again; then `fh run resume <runId>`.
+
+### Changing repository access: `fh repo-access`
+
+```
+fh repo-access show
+fh repo-access set codex worktree-read --by <approver> --reason "why this provider may read the repo"
+fh repo-access log
+```
+
+`set` is a human decision: it edits `.freehighlander/repo-access.yaml` (comments kept), is signed with the
+approver's key, and is appended to the hash-chained `.freehighlander/repo-access.audit.jsonl`. A tampered,
+reordered or untrusted record is reported by `show`/`log` and blocks further `set` calls. Commit both files so
+the change is reviewed. A GUI can call the same functions (`fh-repo-access.mjs`); it must not write the policy
+file any other way.
+
+## Handing a role to another model mid-run (`reassign`)
+
+```bash
+fh run reassign <runId> --role coder --to coder-local,coder-backup --reason "provider out of quota"
+fh run resume <runId>
+```
+
+- The workflow declares the pool of `bindings`; a handover can only choose among them, and the whole workflow
+  (including producer/reviewer independence) is re-validated with the new list, so an unsafe swap is refused.
+- Only roles that have not produced accepted output can move: their FAILED nodes (and anything BLOCKED behind
+  them) become runnable again. A role with a PASSED/RUNNING node, or any run with a pending or recorded human
+  decision, is refused: finished work and approvals are never rewritten.
+- The workflow hash does not change. The override is stored in the run state (`overrides`, with reason and
+  time), applied again on every resume, and announced once as a `model.binding.changed` telemetry event.
+
 ## Project-period budget (across runs)
 
 Per-run budgets stop one run; `.freehighlander/project-budget.yaml` (operator-owned; template:

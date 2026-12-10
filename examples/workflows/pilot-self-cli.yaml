@@ -1,0 +1,72 @@
+# Pilot 1.8 on this repository with subscription CLIs (no API keys): Claude Code plans and reviews,
+# Codex writes the change in an isolated worktree, the registered install/test commands verify it,
+# and a signed human approval is required. Nothing is committed or pushed.
+#
+#   npm run fh -- run check examples/workflows/pilot-self-cli.yaml --commands .freehighlander/commands.pilot.yaml --allow-remote-egress
+#   npm run fh -- run examples/workflows/pilot-self-cli.yaml --commands .freehighlander/commands.pilot.yaml --task "<task>" --allow-remote-egress --by <approver>
+id: pilot-self-cli
+version: 1.0.0
+classification: INTERNAL
+riskTier: HIGH
+
+budget:
+  run: { maxModelCalls: 12, maxTokens: 800000, maxWallClockMs: 3600000 }
+  warnAt: 0.8
+
+providers:
+  claude-sub: { type: cli, cli: claude-code }
+  codex-sub: { type: cli, cli: codex }
+
+bindings:
+  planner-claude: { provider: claude-sub, model: default }
+  coder-codex: { provider: codex-sub, model: default }
+  reviewer-claude: { provider: claude-sub, model: default }
+
+roles:
+  planner:
+    bindings: [planner-claude]
+    instructions: >
+      Read the task and write a concise, numbered implementation plan. Name the files to change and the
+      tests that prove it works. Do not write code.
+    timeoutMs: 300000
+  coder:
+    bindings: [coder-codex]
+    instructions: >
+      Implement the plan by editing or creating files in your working directory (a scratch copy of the
+      repository; do not delete files). Touch only what the plan requires. Your reply may be a short summary.
+    output: { type: changes, repairAttempts: 2 }
+    timeoutMs: 900000
+  reviewer:
+    bindings: [reviewer-claude]
+    instructions: >
+      You review a diff against the plan and the test output. Be strict. PASS only if the change is
+      correct, minimal and tested; FAIL with concrete reasons otherwise; NEEDS_HUMAN if you cannot judge.
+    output: { type: verdict, repairAttempts: 1 }
+    timeoutMs: 300000
+
+nodes:
+  # Repository access (operator policy: .freehighlander/repo-access.yaml). `worktree-read`: the provider's own
+  # read-only tools explore a filtered export of the committed tree; `snapshot` would paste chosen files instead.
+  - { id: plan, kind: MODEL, role: planner, repoContext: { mode: worktree-read, paths: [tools/project/] } }
+  # worktree-write: Codex edits a scratch copy; the harness collects the changed files as the proposal.
+  - { id: code, kind: MODEL, role: coder, repoContext: { mode: worktree-write, paths: [tools/project/] } }
+  - { id: apply, kind: COMMAND, command: { action: apply-changes, from: code } }
+  - { id: install, kind: COMMAND, command: { action: run, id: install, timeoutMs: 600000 } }
+  - { id: test, kind: COMMAND, command: { action: run, id: test, timeoutMs: 600000 } }
+  - { id: diff, kind: COMMAND, command: { action: diff } }
+  # the reviewer can check claims against the real code instead of trusting the diff alone
+  - { id: review, kind: MODEL, role: reviewer, repoContext: { mode: worktree-read } }
+  - { id: approve, kind: HUMAN }
+
+edges:
+  - { from: plan, to: code }
+  - { from: code, to: apply }
+  - { from: apply, to: install }
+  - { from: install, to: test }
+  - { from: test, to: diff }
+  - { from: diff, to: review }
+  - { from: test, to: review }
+  - { from: review, to: approve }
+  - { from: diff, to: approve }
+  - { from: install, to: approve }
+  - { from: test, to: approve }

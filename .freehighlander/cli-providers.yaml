@@ -7,6 +7,11 @@ providers:
   codex:
     executable: codex
     args: [exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --color, never, --json]
+    # Read-only workspace profile (node `repoContext.mode: worktree-read`): the tool runs with the harness's
+    # filtered export of the repository as cwd. Codex's read-only sandbox lets it read but not write or reach out.
+    worktree_read_args: [exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --color, never, --json]
+    # Editable scratch copy (`repoContext.mode: worktree-write`): workspace-write sandbox, network stays off.
+    worktree_write_args: [exec, --sandbox, workspace-write, --skip-git-repo-check, --ephemeral, --color, never, --json]
     format: codex-jsonl
     model_flag: --model
     output_file_flag: -o
@@ -23,6 +28,38 @@ providers:
       - json
       - --tools
       - ''
+      - --disable-slash-commands
+      - --strict-mcp-config
+      - --setting-sources
+      - ''
+      - --system-prompt
+      - You are one model in a multi-model pipeline. Follow the instructions in the prompt exactly.
+    # Read-only workspace profile: only the Read/Grep/Glob tools (no shell, no edits, no network).
+    worktree_read_args:
+      - -p
+      - --no-session-persistence
+      - --output-format
+      - json
+      - --tools
+      - Read,Grep,Glob
+      - --allowedTools
+      - Read,Grep,Glob
+      - --disable-slash-commands
+      - --strict-mcp-config
+      - --setting-sources
+      - ''
+      - --system-prompt
+      - You are one model in a multi-model pipeline. Follow the instructions in the prompt exactly.
+    # Editable scratch copy: file tools only (Edit/Write), still no shell and no network.
+    worktree_write_args:
+      - -p
+      - --no-session-persistence
+      - --output-format
+      - json
+      - --tools
+      - Read,Grep,Glob,Edit,Write
+      - --allowedTools
+      - Read,Grep,Glob,Edit,Write
       - --disable-slash-commands
       - --strict-mcp-config
       - --setting-sources

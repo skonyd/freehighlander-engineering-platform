@@ -58,7 +58,20 @@ import {
 import type { DecisionVerification } from './approvers.js';
 import { parseChanges, type CommandAction, type WorkspacePort } from './workspace.js';
 import { renderMemoryBlock, selectMemory, type MemoryPort } from './memory.js';
-import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
+import {
+  REPO_ACCESS_RANK,
+  renderRepoContextBlock,
+  renderWorkspaceNotice,
+  type RepoAccessPolicy,
+  type RepoContextPort,
+  type RepoWorkspaceHandle,
+} from './repo-context.js';
+import {
+  buildNodeApprovalRequest,
+  contextBindingOf,
+  evidenceHashOf,
+  type PendingHuman,
+} from './approval.js';
 import type { RunState } from './state-store.js';
 import {
   DEFAULT_PARALLEL_CONCURRENCY,
@@ -121,6 +134,14 @@ export interface RunWorkflowOptions {
   ) => DecisionVerification;
   /** Verified shared project memory (human-signed entries); required when a node asks for `memory`. */
   readonly memory?: MemoryPort;
+  /** Read-only repository snapshots for nodes that declare `repoContext`; the harness reads, never the model. */
+  readonly repoContext?: RepoContextPort;
+  /**
+   * Operator policy: which repository access each provider may receive (`none` | `snapshot`). Providers
+   * the policy does not mention get `none`: a node that asks for repo context fails closed unless every
+   * provider that could serve its role (primary and fallbacks) is allowed `snapshot`.
+   */
+  readonly repoAccess?: RepoAccessPolicy;
   /** Side-effect port used by COMMAND nodes (workspace, commands, diff). Optional. */
   readonly workspace?: WorkspacePort;
   /** Abort to stop starting new nodes; in-flight nodes finish and the run can be resumed. */
@@ -164,6 +185,14 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
   }
   if (resume && resume.workflowHash !== workflow.workflowHash) {
     throw new Error('workflow changed since the run was halted; resume refused');
+  }
+  // repoContext and memory settings live outside the engine's workflow hash; pin them here so a
+  // resumed run cannot quietly read different files or memory tags than the ones it was approved with.
+  const contextHash = sha256(
+    stableJson({ repoContexts: spec.repoContexts, memories: spec.memories }),
+  );
+  if (resume?.contextHash !== undefined && resume.contextHash !== contextHash) {
+    throw new Error('repoContext/memory settings changed since the run was halted; resume refused');
   }
   const runId = resume?.runId ?? options.runId ?? newRunId();
   const task = resume?.task ?? options.task;
@@ -324,6 +353,14 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       runId,
       workflowHash: workflow.workflowHash,
       bindingPlanHashes,
+      // only workflows using repoContext/memory bind it; runs that predate the field keep their request
+      ...(() => {
+        const bound = contextBindingOf(
+          spec,
+          resume && resume.contextHash === undefined ? undefined : contextHash,
+        );
+        return bound ? { contextHash: bound } : {};
+      })(),
       riskTier: spec.riskTier,
       nodeId,
       // Predecessor outputs, plus the node's own output when it carries one (e.g. a NEEDS_HUMAN
@@ -333,6 +370,26 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       ),
     });
 
+  for (const override of resume?.overrides ?? []) {
+    if (override.recorded) continue;
+    await emitter.emit('model.binding.changed', {
+      kind: 'role-reassigned',
+      role: override.role,
+      bindings: override.bindings,
+      reason: override.reason,
+      at: override.at,
+    });
+  }
+  for (const retry of resume?.retries ?? []) {
+    if (retry.recorded) continue;
+    await emitter.emit('policy.decision', {
+      kind: 'NODE_RETRY',
+      outcome: 'ALLOW',
+      nodeId: retry.nodeId,
+      reason: retry.reason,
+      at: retry.at,
+    });
+  }
   if (resume && options.egressGrant) {
     await emitter.emit('policy.decision', {
       kind: 'EGRESS_OVERRIDE',
@@ -408,6 +465,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     readonly role: RoleSpec;
     readonly input: string;
     readonly packetKey: string;
+    /** Directory of the read-only repository export a `worktree-read` node's tools may explore. */
+    readonly readOnlyWorkspace?: string;
+    /** Scratch copy a `worktree-write` node's tools may edit; `collectWorkspace` turns it into the reply. */
+    readonly writableWorkspace?: string;
+    readonly collectWorkspace?: () => Promise<string>;
   }
   type RoleCallResult =
     | {
@@ -532,6 +594,8 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
             response = await target.adapter.invoke({
               logicalRole: call.roleName,
               input: currentInput,
+              ...(call.readOnlyWorkspace ? { readOnlyWorkspace: call.readOnlyWorkspace } : {}),
+              ...(call.writableWorkspace ? { writableWorkspace: call.writableWorkspace } : {}),
               model: attempt.model,
               ...(attempt.effort ? { effort: attempt.effort } : {}),
               timeoutMs: Math.max(
@@ -566,11 +630,20 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
             );
           }
           usage = addUsage(usage, response.usage);
+          let answer = response.output;
+          if (call.collectWorkspace) {
+            // The reply is what the tool changed in its scratch copy, not what it said.
+            try {
+              answer = await call.collectWorkspace();
+            } catch (error) {
+              throw new StructuredOutputError([(error as Error).message], repairs);
+            }
+          }
           if (!schema || !outputSpec) {
-            produced = { text: response.output, repairs, ...(usage ? { usage } : {}) };
+            produced = { text: answer, repairs, ...(usage ? { usage } : {}) };
             break;
           }
-          const parsed = parseStructuredReply(response.output, schema);
+          const parsed = parseStructuredReply(answer, schema);
           if (parsed.ok) {
             produced = {
               text: parsed.normalized,
@@ -925,6 +998,106 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       nodeMeta,
     );
     return { ok: true, block: renderMemoryBlock(selection.selected) };
+  };
+
+  /**
+   * Injects a read-only repository snapshot for a MODEL node, only if the operator allows every provider
+   * that could serve the node's role. Records exactly which files (by hash) the model was shown.
+   */
+  const repoContextFor = async (
+    nodeId: string,
+    roleName: string,
+    nodeMeta: { node: { id: string; type: string } },
+  ): Promise<
+    { ok: true; block: string; workspace?: RepoWorkspaceHandle } | { ok: false; detail: string }
+  > => {
+    const wanted = spec.repoContexts[nodeId];
+    if (!wanted) return { ok: true, block: '' };
+    if (!options.repoContext) {
+      return {
+        ok: false,
+        detail: 'repo context is requested but no repo context port is configured',
+      };
+    }
+    const role = spec.roles[roleName];
+    const providerIds =
+      role?.bindings && role.bindings.length > 0
+        ? role.bindings.map((id) => spec.bindings[id]?.provider)
+        : [undefined];
+    for (const providerId of providerIds) {
+      const definition = providerId === undefined ? undefined : spec.providers[providerId];
+      const key =
+        definition?.type === 'cli' && definition.cli ? definition.cli : (providerId ?? 'default');
+      const mode = options.repoAccess ? options.repoAccess(key) : 'none';
+      const allowed =
+        (REPO_ACCESS_RANK[mode as keyof typeof REPO_ACCESS_RANK] ?? 0) >=
+        REPO_ACCESS_RANK[wanted.mode];
+      if (!allowed) {
+        return {
+          ok: false,
+          detail: `provider "${key}" is not allowed ${wanted.mode} repository access (repo-access policy: ${mode})`,
+        };
+      }
+    }
+    if (wanted.mode === 'worktree-write' && role?.output?.type !== 'changes') {
+      return {
+        ok: false,
+        detail: 'worktree-write needs the node role to declare output: { type: changes }',
+      };
+    }
+    if (wanted.mode === 'worktree-read' || wanted.mode === 'worktree-write') {
+      const open =
+        wanted.mode === 'worktree-write'
+          ? options.repoContext.openWritableWorkspace?.bind(options.repoContext)
+          : options.repoContext.openReadOnlyWorkspace?.bind(options.repoContext);
+      if (!open) {
+        return {
+          ok: false,
+          detail: `${wanted.mode} is requested but the repo context port cannot export a workspace`,
+        };
+      }
+      const workspace = await open();
+      await emitter.emit(
+        'context.packet.built',
+        {
+          nodeId,
+          kind: wanted.mode === 'worktree-write' ? 'repo-worktree-write' : 'repo-worktree',
+          revision: workspace.revision,
+          treeHash: workspace.treeHash,
+          files: workspace.files,
+          bytes: workspace.bytes,
+          omitted: workspace.omitted,
+          focus: wanted.paths,
+        },
+        nodeMeta,
+      );
+      return {
+        ok: true,
+        block: renderWorkspaceNotice(workspace, wanted.paths, wanted.mode === 'worktree-write'),
+        workspace,
+      };
+    }
+    const selection = await options.repoContext.read({
+      paths: wanted.paths,
+      maxBytes: wanted.maxBytes,
+    });
+    await emitter.emit(
+      'context.packet.built',
+      {
+        nodeId,
+        kind: 'repo-snapshot',
+        revision: selection.revision,
+        files: selection.files.map((file) => ({
+          path: file.path,
+          sha256: file.sha256,
+          bytes: file.bytes,
+        })),
+        bytes: selection.bytes,
+        omitted: selection.omitted,
+      },
+      nodeMeta,
+    );
+    return { ok: true, block: renderRepoContextBlock(selection) };
   };
 
   interface LoopOutcome {
@@ -1549,9 +1722,22 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         states = propagateWorkflowStates(workflow, states);
         return;
       }
+      const repoContext = await repoContextFor(node.id, node.role as string, nodeMeta);
+      if (!repoContext.ok) {
+        details.set(node.id, repoContext.detail);
+        set(node.id, 'FAILED');
+        await emitter.emit(
+          'node.completed',
+          { nodeId: node.id, reason: 'repo_context_unavailable' },
+          { ...nodeMeta, execution: { status: 'FAILED', failureClass: 'policy' } },
+        );
+        states = propagateWorkflowStates(workflow, states);
+        return;
+      }
       const input = [
         role.instructions,
         memory.block,
+        repoContext.block,
         ...upstream.map((entry) => `--- ${entry.id} ---\n${entry.text}`),
         `Task: ${task}`,
         outputContractPrompt(role.output ?? { type: 'text' }),
@@ -1559,14 +1745,27 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         .filter((part) => part.length > 0)
         .join('\n\n');
 
-      const result = await callRole({
-        nodeId: node.id,
-        nodeMeta,
-        roleName: node.role as string,
-        role,
-        input,
-        packetKey: `${runId}:${node.id}`,
-      });
+      let result: Awaited<ReturnType<typeof callRole>>;
+      try {
+        result = await callRole({
+          nodeId: node.id,
+          nodeMeta,
+          roleName: node.role as string,
+          role,
+          input,
+          packetKey: `${runId}:${node.id}`,
+          ...(repoContext.workspace
+            ? spec.repoContexts[node.id]?.mode === 'worktree-write'
+              ? {
+                  writableWorkspace: repoContext.workspace.dir,
+                  collectWorkspace: () => repoContext.workspace!.collectChanges!(),
+                }
+              : { readOnlyWorkspace: repoContext.workspace.dir }
+            : {}),
+        });
+      } finally {
+        await repoContext.workspace?.release();
+      }
 
       if (!result.ok) {
         details.set(node.id, result.detail);
@@ -1701,12 +1900,19 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     schemaVersion: 1,
     runId,
     workflowHash: workflow.workflowHash,
+    contextHash,
     task,
     states: { ...states },
     outputs: Object.fromEntries(outputs),
     details: Object.fromEntries(details),
     artifacts: Object.fromEntries(artifacts),
     bindingPlanHashes,
+    ...(resume?.overrides
+      ? { overrides: resume.overrides.map((override) => ({ ...override, recorded: true })) }
+      : {}),
+    ...(resume?.retries
+      ? { retries: resume.retries.map((retry) => ({ ...retry, recorded: true })) }
+      : {}),
     pendingHuman: Object.fromEntries(pendingHuman),
     decisions,
     budget: ledger.snapshot(),
@@ -1769,4 +1975,15 @@ function failureClassOf(kind: ProviderFailureKind | undefined): FailureClass {
     default:
       return 'unknown';
   }
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
 }

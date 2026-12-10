@@ -12,11 +12,17 @@ import { parseDataPolicyYaml } from '../../../packages/governance/dist/index.js'
 import { SqliteTelemetryStore } from '../../../packages/persistence/dist/index.js';
 import {
   MockProviderAdapter,
+  applyRoleOverrides,
   buildNodeApprovalRequest,
+  contextBindingOf,
+  createNodeRetry,
+  createRoleOverride,
   openFileCircuitStore,
   parseRunnableWorkflow,
   readRunState,
+  reassignRoleInState,
   recordOperatorDecision,
+  retryNodeInState,
   runWorkflow,
   signDecision,
   withDecision,
@@ -24,7 +30,9 @@ import {
 } from '../../../packages/runner/dist/index.js';
 import { cliProvider, loadCliRegistry } from './fh-cli-providers.mjs';
 import { constrainByProjectBudget, recordUsage } from './fh-project-budget.mjs';
+import { parseInitArgs } from './fh-templates.mjs';
 import { createMemoryPort } from './fh-memory.mjs';
+import { createRepoContextPort, loadRepoAccessPolicy, repoAccessFor } from './fh-repo-context.mjs';
 import {
   createLocalWorkspacePort,
   formatWorkspaceHint,
@@ -43,6 +51,10 @@ import { JsonlFileEventSink } from '../../../packages/telemetry/dist/index.js';
 const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run decide <runId> --node <id> [--approve|--deny --by <name>]
        fh run resume <runId>
+       fh run reassign <runId> --role <role> [--to <binding[,binding...]>] --reason "<why, 10+ chars>"
+       (without --to the role keeps its current bindings: a plain retry of its failed nodes)
+       fh run reassign <runId> --node <node id> --reason "<why, 10+ chars>"
+       (retry one FAILED node and what is blocked behind it; finished work stays as it is)
        fh run circuits [--reset <providerId>|--reset-all]
        fh run usage               (consumption vs .freehighlander/project-budget.yaml)
        fh run check <workflow> [--repo <path>] [--commands <file>] [--allow-remote-egress] [--offline] [--json]
@@ -50,6 +62,8 @@ const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run cleanup <runId> [--force]
        fh run verify <runId>      (offline integrity audit of a run)
        fh run lineage <runId> [--json]
+       fh run init <template> [--out <file>] | fh run init --list   (start from a ready workflow)
+       fh run report <runId> [--json]   (tokens, calls and time per node, with hints)
 
 options:
   --provider mock|openai-compatible   default: mock (offline, deterministic)
@@ -71,7 +85,11 @@ export function parseFhRunArgs(argv) {
   if (argv[0] === 'check') return parseCheckArgs(argv);
   if (argv[0] === 'export-patch') return parseExportArgs(argv);
   if (argv[0] === 'cleanup') return parseCleanupArgs(argv);
-  if (argv[0] === 'verify' || argv[0] === 'lineage') return parseAuditArgs(argv);
+  if (argv[0] === 'init') return parseInitArgs(argv);
+  if (argv[0] === 'verify' || argv[0] === 'lineage' || argv[0] === 'report') {
+    return parseAuditArgs(argv);
+  }
+  if (argv[0] === 'reassign') return parseReassignArgs(argv);
   if (argv[0] === 'decide' || argv[0] === 'resume') return parseSubcommand(argv);
   const options = { provider: 'mock', json: false };
   const positional = [];
@@ -140,8 +158,38 @@ function parseAuditArgs(argv) {
   if (!runId || runId.startsWith('--')) throw new Error(`run id is required\n${USAGE}`);
   const parsed = { command, runId, json: false };
   for (const arg of rest) {
-    if (arg === '--json' && command === 'lineage') parsed.json = true;
+    if (arg === '--json' && (command === 'lineage' || command === 'report')) parsed.json = true;
     else throw new Error(`unknown option ${arg}\n${USAGE}`);
+  }
+  return parsed;
+}
+
+function parseReassignArgs(argv) {
+  const [, runId, ...rest] = argv;
+  if (!runId || runId.startsWith('--'))
+    throw new Error(`run id is required
+${USAGE}`);
+  const parsed = { command: 'reassign', runId };
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (!['--role', '--node', '--to', '--reason'].includes(arg)) {
+      throw new Error(`unknown option ${arg}
+${USAGE}`);
+    }
+    const value = rest[(index += 1)];
+    if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
+    parsed[arg.slice(2)] = value;
+  }
+  if (!parsed.reason)
+    throw new Error(`--reason is required
+${USAGE}`);
+  if ((parsed.role === undefined) === (parsed.node === undefined)) {
+    throw new Error(`give exactly one of --role or --node
+${USAGE}`);
+  }
+  if (parsed.node !== undefined && parsed.to !== undefined) {
+    throw new Error(`--node retries with the node's current bindings; --to needs --role
+${USAGE}`);
   }
   return parsed;
 }
@@ -227,9 +275,14 @@ export function isLocalEndpoint(baseUrl) {
   return host === 'localhost' || host === '::1' || host === '[::1]' || host.startsWith('127.');
 }
 
-export async function loadWorkflowFile(file) {
+async function readWorkflowDocument(file) {
   const text = await readFile(file, 'utf8');
-  return parseRunnableWorkflow(file.endsWith('.json') ? JSON.parse(text) : parseYaml(text));
+  return file.endsWith('.json') ? JSON.parse(text) : parseYaml(text);
+}
+
+/** `overrides` are operator role reassignments recorded in the run state (see `fh run reassign`). */
+export async function loadWorkflowFile(file, overrides) {
+  return parseRunnableWorkflow(applyRoleOverrides(await readWorkflowDocument(file), overrides));
 }
 
 export async function executeFhRun({
@@ -289,6 +342,7 @@ export async function executeFhRun({
     providers,
     circuitStore,
     memory: await createMemoryPort({ root }),
+    ...(await repoContextOptions({ spec, parsed, root })),
     ...(workspace ? { workspace } : {}),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
@@ -359,7 +413,7 @@ function indexRun({ parsed, runtimeDir, eventsFile, env }) {
 
 async function loadContext(root, state) {
   if (!state.workflowFile) throw new Error('run state has no workflow file recorded');
-  const spec = await loadWorkflowFile(state.workflowFile);
+  const spec = await loadWorkflowFile(state.workflowFile, state.overrides);
   const dataPolicy = parseDataPolicyYaml(
     await readFile(path.join(root, '.freehighlander', 'data-policy.yaml'), 'utf8'),
   );
@@ -381,6 +435,9 @@ function approvalRequestFor(spec, state, nodeId) {
       runId: state.runId,
       workflowHash: state.workflowHash,
       bindingPlanHashes: state.bindingPlanHashes,
+      ...(contextBindingOf(spec, state.contextHash)
+        ? { contextHash: contextBindingOf(spec, state.contextHash) }
+        : {}),
       riskTier: spec.riskTier,
       nodeId,
       upstream,
@@ -451,6 +508,74 @@ export function formatDecideSummary(outcome, parsed) {
   ].join('\n');
 }
 
+/**
+ * Hands a role to other bindings declared in the workflow and makes its failed/blocked nodes runnable
+ * again; `fh run resume` then continues. Re-validates the whole workflow (independence included).
+ */
+export async function executeFhReassign({ parsed, root, now }) {
+  const dir = runsDirectory(root);
+  const state = await readRunState(dir, parsed.runId);
+  if (!state.workflowFile) throw new Error('run state has no workflow file recorded');
+  if (parsed.node !== undefined) {
+    const spec = await loadWorkflowFile(state.workflowFile, state.overrides);
+    if (spec.workflow.workflowHash !== state.workflowHash) {
+      throw new Error('workflow file changed since the run started; retry refused');
+    }
+    const retry = createNodeRetry({
+      nodeId: parsed.node,
+      reason: parsed.reason,
+      ...(now ? { now } : {}),
+    });
+    const next = retryNodeInState(state, spec.workflow, retry);
+    await writeRunState(dir, next);
+    const reset = Object.keys(next.states).filter((id) => next.states[id] !== state.states[id]);
+    return { runId: state.runId, retry, reset };
+  }
+  const retryBindings = parsed.to
+    ? undefined
+    : (await loadWorkflowFile(state.workflowFile, state.overrides)).roles[parsed.role]?.bindings;
+  if (!parsed.to && !retryBindings?.length) {
+    throw new Error(`workflow has no role "${parsed.role}" with bindings to retry`);
+  }
+  const bindings = parsed.to ? parsed.to.split(',').map((id) => id.trim()) : [...retryBindings];
+  const override = createRoleOverride({
+    role: parsed.role,
+    bindings,
+    reason: parsed.reason,
+    ...(now ? { now } : {}),
+  });
+  const raw = await readWorkflowDocument(state.workflowFile);
+  // Parsing re-runs every workflow check on the result, so an unsafe handover is refused here.
+  const spec = parseRunnableWorkflow(
+    applyRoleOverrides(raw, [...(state.overrides ?? []), override]),
+  );
+  if (spec.workflow.workflowHash !== state.workflowHash) {
+    throw new Error('workflow file changed since the run started; reassign refused');
+  }
+  const nodesOfRole = spec.workflow.definition.nodes
+    .filter((node) => node.role === parsed.role)
+    .map((node) => node.id);
+  const next = reassignRoleInState(state, spec.workflow, nodesOfRole, override);
+  await writeRunState(dir, next);
+  const reset = Object.keys(next.states).filter((id) => next.states[id] !== state.states[id]);
+  return { runId: state.runId, override, reset };
+}
+
+export const formatReassign = (result) =>
+  result.retry
+    ? [
+        `run ${result.runId}: retry node ${result.retry.nodeId} (same bindings)`,
+        `reason: ${result.retry.reason}`,
+        `nodes ready to run again: ${result.reset.join(', ') || '(none)'}`,
+        `continue: npm run fh -- run resume ${result.runId}`,
+      ].join('\n')
+    : [
+        `run ${result.runId}: role ${result.override.role} -> ${result.override.bindings.join(', ')}`,
+        `reason: ${result.override.reason}`,
+        `nodes ready to run again: ${result.reset.join(', ') || '(none)'}`,
+        `continue: npm run fh -- run resume ${result.runId}`,
+      ].join('\n');
+
 export async function executeFhResume({
   parsed,
   root,
@@ -493,6 +618,7 @@ export async function executeFhResume({
     providers,
     circuitStore: await openFileCircuitStore(circuitsFile(root)),
     memory: await createMemoryPort({ root }),
+    ...(await repoContextOptions({ spec, parsed, root })),
     ...(workspace ? { workspace } : {}),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
@@ -507,6 +633,16 @@ export async function executeFhResume({
   await recordUsage({ root, spec, result });
   const databasePath = indexRun({ parsed, runtimeDir, eventsFile, env });
   return { result, databasePath, eventsFile };
+}
+
+/** Repo snapshots are wired only for workflows that ask for them; the operator policy decides who may receive them. */
+async function repoContextOptions({ spec, parsed, root }) {
+  if (Object.keys(spec.repoContexts ?? {}).length === 0) return {};
+  const policy = await loadRepoAccessPolicy(root);
+  return {
+    repoContext: createRepoContextPort({ repo: path.resolve(root, parsed.repo ?? '.'), policy }),
+    repoAccess: repoAccessFor(policy),
+  };
 }
 
 async function workspaceFor({ spec, parsed, root, env }) {

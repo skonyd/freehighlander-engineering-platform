@@ -5,11 +5,14 @@ import type { HumanDecision } from '@freehighlander/governance';
 
 import type { PendingHuman } from './approval.js';
 import type { BudgetLedgerSnapshot } from './budget.js';
+import type { NodeRetry, RoleOverride } from './reassign.js';
 
 export interface RunState {
   readonly schemaVersion: 1;
   readonly runId: string;
   readonly workflowHash: string;
+  /** Hash of the per-node repoContext/memory settings (outside the engine's workflow hash). */
+  readonly contextHash?: string;
   readonly workflowFile?: string;
   readonly task: string;
   readonly states: Readonly<Record<string, string>>;
@@ -17,6 +20,10 @@ export interface RunState {
   readonly details: Readonly<Record<string, string>>;
   readonly artifacts: Readonly<Record<string, { hash: string; path?: string }>>;
   readonly bindingPlanHashes: Readonly<Record<string, string>>;
+  /** Operator role reassignments (`fh run reassign`), applied to the workflow on every resume. */
+  readonly overrides?: readonly RoleOverride[];
+  /** Operator node retries (`fh run reassign --node`), recorded once in telemetry on resume. */
+  readonly retries?: readonly NodeRetry[];
   readonly pendingHuman: Readonly<Record<string, PendingHuman>>;
   readonly decisions: Readonly<Record<string, HumanDecision>>;
   /** Consumed budget; persisted so `resume` cannot reset limits. */

@@ -12,6 +12,7 @@
 ## Planning / Delivery
 - [Roadmap](ROADMAP.md)
 - [PR Roadmap](planning/PR-ROADMAP.md)
+- [Sonraki yol haritası 2026-12](planning/NEXT-ROADMAP-2026-12.md)
 - [FH-04B Zero-Token Core Home](archive/planning/FH-04B-ZERO-TOKEN-CORE-HOME.md)
 - [FH-KUIKA — Kuika-inspired Productization Module](../apps/kuika/docs/ROADMAP.md)
 - [FH-KUIKA Product UX](../apps/kuika/docs/UX.md)
@@ -66,6 +67,7 @@
 - [Authority & Decisions](governance/AUTHORITY-AND-DECISIONS.md)
 - [ADR Index](decisions/README.md)
 - [Quality Strategy](testing/QUALITY-STRATEGY.md)
+- [Coverage eşikleri](testing/COVERAGE-THRESHOLDS.md)
 - [Security Baseline](security/SECURITY-BASELINE.md)
 - [Execution & Data Boundaries](security/EXECUTION-AND-DATA-BOUNDARIES.md)
 - [Threat Model](security/THREAT-MODEL.md)

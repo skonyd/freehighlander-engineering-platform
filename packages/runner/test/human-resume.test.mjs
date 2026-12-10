@@ -159,7 +159,9 @@ test('run state round-trips through a private file and rejects bad ids / corrupt
   try {
     const state = await halted();
     const file = await writeRunState(dir, state);
-    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal((await stat(file)).mode & 0o777, 0o600);
+    } // POSIX file modes only
     assert.deepEqual(await readRunState(dir, state.runId), state);
     assert.equal(runStatePath(dir, state.runId), file);
     assert.throws(() => runStatePath(dir, '../escape'), /invalid run id/);
