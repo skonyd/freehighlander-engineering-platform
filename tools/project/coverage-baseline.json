@@ -18,14 +18,14 @@
     },
     "apps/kuika": {
       "observed": {
-        "lines": 96.06,
-        "branches": 85.0,
+        "lines": 95.98,
+        "branches": 84.95,
         "functions": 97.97
       },
       "minimum": {
         "lines": 95,
         "branches": 84,
-        "functions": 96
+        "functions": 97
       }
     },
     "apps/web": {
