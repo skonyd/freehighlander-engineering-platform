@@ -49,15 +49,25 @@ export async function openFileCircuitStore(file: string): Promise<FileCircuitSto
     }
   }
 
-  const flush = async (): Promise<void> => {
+  // Writes are serialized: parallel branches and debate participants save concurrently, and two writers
+  // sharing one temporary path would delete each other's file mid-rename.
+  let queue: Promise<void> = Promise.resolve();
+  let counter = 0;
+  const write = async (): Promise<void> => {
     await mkdir(path.dirname(file), { recursive: true });
-    const temporary = `${file}.${process.pid}.tmp`;
+    counter += 1;
+    const temporary = `${file}.${process.pid}.${counter}.tmp`;
     await writeFile(temporary, `${JSON.stringify(snapshots, null, 2)}\n`, {
       encoding: 'utf8',
       mode: 0o600,
     });
     await chmod(temporary, 0o600);
     await rename(temporary, file);
+  };
+  const flush = (): Promise<void> => {
+    const operation = queue.then(write);
+    queue = operation.catch(() => undefined);
+    return operation;
   };
 
   return {

@@ -17,6 +17,8 @@ export {
   type BindingSpec,
   type CircuitBreakerSpec,
   type DebateSpec,
+  type LoopSpec,
+  MAX_LOOP_ITERATIONS,
   type MemorySpec,
   type DebateStrategy,
   MAX_DEBATE_PARTICIPANTS,
