@@ -182,6 +182,8 @@ Canonical critical capability state remains `DENY` with no requested or active c
 
 1. **Hedef 1** — multi-model software development pilot (`fh run` + structured verdicts, budgets, side-effect nodes through control-plane gates, approval integrity). ≈ 90 %.
 2. **Hedef 2** — shared context + agent debate. ≈ 73 %; starts after Hedef 1.
+   Pilot done with real subscription CLIs (Claude Code + Codex + Antigravity via `type: cli`, no API keys); see `docs/guides/FH-RUN.md` ("Subscription CLIs as providers").
+   Continue from another machine: `git clone`, Node 24 (`nvm use 24`), `npm ci && npm run build`; copy your approver key (`~/.freehighlander/approvers/<id>.json`) if you need to sign decisions; log in to `claude`, `codex`, `agy` once each. Remaining work: OS-level command isolation, weighted debate/rebuttal rounds, semantic memory search, full replay, ADR-0022 quorum.
 3. FH-KUIKA last, optional. Details and work breakdown: `docs/ROADMAP.md` ("Güncel öncelikler").
 
 ## Next action
