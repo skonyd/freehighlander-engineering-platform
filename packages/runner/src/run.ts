@@ -903,7 +903,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     if (!options.memory) {
       return { ok: false, detail: 'memory is requested but no memory port is configured' };
     }
-    const selection = selectMemory(await options.memory.entries(), wanted);
+    const selection = selectMemory(await options.memory.entries(), {
+      tags: wanted.tags,
+      maxBytes: wanted.maxBytes,
+      ...(wanted.rank === 'relevance' ? { query: task } : {}),
+    });
     await emitter.emit(
       'context.packet.built',
       {

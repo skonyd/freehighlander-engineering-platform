@@ -14,6 +14,7 @@ import {
   createRevocation,
   createTrustEntry,
   parseRunnableWorkflow,
+  relevanceScores,
   renderMemoryBlock,
   runWorkflow,
   selectMemory,
@@ -328,6 +329,11 @@ test('memory requests are validated at load time', () => {
   assert.throws(bad({ tags: ['ok-tag'], maxBytes: 10 }), /between 500 and 32000/);
   assert.throws(bad({ tags: ['ok-tag'], maxBytes: 99999 }), /between 500 and 32000/);
   assert.throws(bad({ tags: ['ok-tag'], extra: 1 }), /unknown key "extra"/);
+  assert.throws(bad({ tags: ['ok-tag'], rank: 'magic' }), /recency or relevance/);
+  assert.equal(
+    Object.values(parseRunnableWorkflow(workflow({ tags: ['ok-tag'] })).memories)[0].rank,
+    'recency',
+  );
   assert.throws(bad('nope'), /must be an object/);
   const gate = workflow(undefined);
   gate.nodes = [
@@ -337,5 +343,52 @@ test('memory requests are validated at load time', () => {
   assert.deepEqual(parseRunnableWorkflow(workflow({ tags: ['ok-tag'] })).memories.a, {
     tags: ['ok-tag'],
     maxBytes: 8000,
+    rank: 'recency',
   });
+});
+
+test('relevance ranking puts entries sharing rarer terms with the task first, never drops entries', () => {
+  const view = (id, text, signedAt) => ({
+    id,
+    tag: 'conventions',
+    text,
+    contentHash: 'h'.repeat(64),
+    approverId: 'alice',
+    signedAt,
+  });
+  const views = [
+    view('mem-new', 'Always write release notes in English.', '2026-03-01T00:00:00Z'),
+    view(
+      'mem-db',
+      'Database migrations must be reversible and run in a transaction.',
+      '2026-01-01T00:00:00Z',
+    ),
+    view(
+      'mem-api',
+      'API handlers validate input with the shared schema helper.',
+      '2026-02-01T00:00:00Z',
+    ),
+  ];
+  const request = { tags: ['conventions'], maxBytes: 5000 };
+  assert.deepEqual(
+    selectMemory(views, request).selected.map((v) => v.id),
+    ['mem-new', 'mem-api', 'mem-db'],
+  );
+  assert.deepEqual(
+    selectMemory(views, {
+      ...request,
+      query: 'Add a database migration for the users table',
+    }).selected.map((v) => v.id),
+    ['mem-db', 'mem-new', 'mem-api'],
+  );
+  const scores = relevanceScores(views, 'database migration');
+  assert.ok(scores.get('mem-db') > 0);
+  assert.equal(scores.get('mem-new'), 0);
+  assert.equal(relevanceScores([], 'x').size, 0);
+  const tight = selectMemory(views, {
+    tags: ['conventions'],
+    maxBytes: 70,
+    query: 'api input schema',
+  });
+  assert.equal(tight.selected[0].id, 'mem-api');
 });
