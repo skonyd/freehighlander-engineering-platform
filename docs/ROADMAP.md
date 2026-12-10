@@ -31,12 +31,12 @@ Ajanlar farklı modellerle çalışırken ortak bağlamı kullanır, kendi arala
 | # | İş paketi | Ağırlık | Durum | Tamamlanma |
 | --- | --- | ---: | --- | ---: |
 | 2.1 | `DEBATE` düğümü: sınırlı tur, yapılandırılmış pozisyon/gerekçe, anlaşmazlık yükseltme (debate engine runner'a bağlı) | 30 | Bitti (bağımsız tur 0, güvenilmeyen-veri tur bağlamı, unanimous/majority/adjudicator, insana yükseltme). Ağırlıklı oy, itiraz/çürütme turu sonraya | %85 |
-| 2.2 | Ortak bağlam / bellek: bağlam paketleri, hash'li paylaşım, neyin paylaşılacağı politikası (prompt-injection sınırı) | 25 | Kütüphane var, bağlı değil | %10 |
+| 2.2 | Ortak bağlam / bellek: insan imzalı proje belleği (modeller okur, yazamaz), etiket/bütçe seçimi, hash'li izlenebilirlik, iptal/silme | 25 | Bitti. Anlamsal arama ve run'lardan önerilen girdilerin insan onayıyla alınması sonraya | %85 |
 | 2.3 | `LOOP` düğümü (bütçeye bağlı, sınırlı yineleme) | 10 | Başlanmadı | %0 |
 | 2.4 | Model quorum / uzlaşı politikası (ADR-0022) entegrasyonu | 15 | Debate stratejileri (majority/adjudicator) bağlı; ADR-0022 quorum politikası tam entegrasyon sonraya | %35 |
 | 2.5 | Lineage/replay: karar → kanıt → kod → test zinciri sorgulanabilir | 20 | Kütüphane var | %5 |
 
-**Hedef 2 toplam: ≈ %34** — ağırlıklı ortalama (0,85×30 + 0,10×25 + 0×10 + 0,35×15 + 0,05×20 = 34,25 / 100). Hedef 1.3 ve 1.4 (yapılandırılmış çıktı, bütçe) Hedef 2'nin ön koşuludur.
+**Hedef 2 toplam: ≈ %53** — ağırlıklı ortalama (0,85×30 + 0,85×25 + 0×10 + 0,35×15 + 0,05×20 = 53,0 / 100). Hedef 1.3 ve 1.4 (yapılandırılmış çıktı, bütçe) Hedef 2'nin ön koşuludur.
 
 ### Sona bırakılanlar
 

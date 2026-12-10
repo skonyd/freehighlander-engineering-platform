@@ -22,6 +22,7 @@ import {
   withDecision,
   writeRunState,
 } from '../../../packages/runner/dist/index.js';
+import { createMemoryPort } from './fh-memory.mjs';
 import {
   createLocalWorkspacePort,
   formatWorkspaceHint,
@@ -251,6 +252,7 @@ export async function executeFhRun({
     provider,
     providers,
     circuitStore,
+    memory: await createMemoryPort({ root }),
     ...(workspace ? { workspace } : {}),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
@@ -448,6 +450,7 @@ export async function executeFhResume({
     provider,
     providers,
     circuitStore: await openFileCircuitStore(circuitsFile(root)),
+    memory: await createMemoryPort({ root }),
     ...(workspace ? { workspace } : {}),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,

@@ -15,6 +15,7 @@ import {
 import { openFileCircuitStore, readRunState } from '../../../packages/runner/dist/index.js';
 import { committedTrustRoot, loadTrust } from './fh-approver.mjs';
 import { isLocalEndpoint, loadWorkflowFile, providerApiKey } from './fh-run.mjs';
+import { createMemoryPort } from './fh-memory.mjs';
 import { loadCommandRegistry } from './fh-workspace.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -171,6 +172,28 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
     );
   }
 
+  // project memory requested by nodes
+  const memory = { requested: Object.keys(spec.memories).length > 0, tags: {} };
+  if (memory.requested) {
+    const port = await createMemoryPort({ root });
+    const views = await port.entries();
+    for (const [nodeId, wanted] of Object.entries(spec.memories)) {
+      for (const tag of wanted.tags) {
+        const count = views.filter((view) => view.tag === tag).length;
+        memory.tags[tag] = count;
+        if (count === 0)
+          warnings.push(`node ${nodeId}: no verified memory entries for tag "${tag}"`);
+      }
+    }
+    const invalid = Object.values(port.verification.statuses).filter(
+      (s) => s === 'INVALID' || s === 'UNTRUSTED',
+    ).length;
+    if (invalid > 0)
+      warnings.push(
+        `${invalid} memory entr${invalid === 1 ? 'y is' : 'ies are'} untrusted or invalid and will be ignored`,
+      );
+  }
+
   // circuits
   let openCircuits = [];
   try {
@@ -210,6 +233,7 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
     roles,
     workspace,
     approvers,
+    memory,
     budget: budget.run ?? null,
     errors,
     warnings,

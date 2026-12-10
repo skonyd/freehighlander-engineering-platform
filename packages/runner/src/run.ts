@@ -57,6 +57,7 @@ import {
 } from './output-schema.js';
 import type { DecisionVerification } from './approvers.js';
 import { parseChanges, type CommandAction, type WorkspacePort } from './workspace.js';
+import { renderMemoryBlock, selectMemory, type MemoryPort } from './memory.js';
 import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
 import type { RunState } from './state-store.js';
 import {
@@ -117,6 +118,8 @@ export interface RunWorkflowOptions {
     request: HumanApprovalRequest,
     decision: HumanDecision,
   ) => DecisionVerification;
+  /** Verified shared project memory (human-signed entries); required when a node asks for `memory`. */
+  readonly memory?: MemoryPort;
   /** Side-effect port used by COMMAND nodes (workspace, commands, diff). Optional. */
   readonly workspace?: WorkspacePort;
   /** Abort to stop starting new nodes; in-flight nodes finish and the run can be resumed. */
@@ -719,6 +722,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     node: WorkflowDefinitionNode,
     debate: DebateSpec,
     upstream: readonly { id: string; text: string }[],
+    memoryBlock: string,
   ): Promise<DebateOutcome> => {
     const nodeMeta = { node: { id: node.id, type: node.kind } };
     const derived = {
@@ -752,6 +756,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       const role = spec.roles[roleName] as RoleSpec;
       const input = [
         role.instructions,
+        memoryBlock,
         ...upstream.map((entry) => `--- ${entry.id} ---\n${entry.text}`),
         `Task: ${task}`,
         `Debate question: ${debate.question}`,
@@ -878,6 +883,36 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       return finish('ESCALATED', round + 1);
     }
     return finish('ESCALATED', debate.maxRounds);
+  };
+
+  /** Injects the node's requested slice of verified project memory, recording exactly what was used. */
+  const memoryFor = async (
+    nodeId: string,
+    nodeMeta: { node: { id: string; type: string } },
+  ): Promise<{ ok: true; block: string } | { ok: false; detail: string }> => {
+    const wanted = spec.memories[nodeId];
+    if (!wanted) return { ok: true, block: '' };
+    if (!options.memory) {
+      return { ok: false, detail: 'memory is requested but no memory port is configured' };
+    }
+    const selection = selectMemory(await options.memory.entries(), wanted);
+    await emitter.emit(
+      'context.packet.built',
+      {
+        nodeId,
+        kind: 'project-memory',
+        entries: selection.selected.map((entry) => ({
+          id: entry.id,
+          tag: entry.tag,
+          contentHash: entry.contentHash,
+          approverId: entry.approverId,
+        })),
+        bytes: selection.bytes,
+        omitted: selection.omitted,
+      },
+      nodeMeta,
+    );
+    return { ok: true, block: renderMemoryBlock(selection.selected) };
   };
 
   const executeNode = async (node: WorkflowDefinitionNode): Promise<void> => {
@@ -1051,7 +1086,19 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       const debate = spec.debates[node.id] as DebateSpec;
       set(node.id, 'RUNNING');
       await emitter.emit('node.started', { nodeId: node.id }, nodeMeta);
-      const outcome = await runDebate(node, debate, upstream);
+      const memory = await memoryFor(node.id, nodeMeta);
+      if (!memory.ok) {
+        details.set(node.id, memory.detail);
+        set(node.id, 'FAILED');
+        await emitter.emit(
+          'node.completed',
+          { nodeId: node.id, reason: 'memory_unavailable' },
+          { ...nodeMeta, execution: { status: 'FAILED', failureClass: 'policy' } },
+        );
+        states = propagateWorkflowStates(workflow, states);
+        return;
+      }
+      const outcome = await runDebate(node, debate, upstream, memory.block);
 
       if (!outcome.ok) {
         details.set(node.id, outcome.detail);
@@ -1195,8 +1242,21 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       if (verdict.passed) outputs.set(node.id, upstream.map((entry) => entry.text).join('\n'));
     } else {
       const role = spec.roles[node.role as string]!;
+      const memory = await memoryFor(node.id, nodeMeta);
+      if (!memory.ok) {
+        details.set(node.id, memory.detail);
+        set(node.id, 'FAILED');
+        await emitter.emit(
+          'node.completed',
+          { nodeId: node.id, reason: 'memory_unavailable' },
+          { ...nodeMeta, execution: { status: 'FAILED', failureClass: 'policy' } },
+        );
+        states = propagateWorkflowStates(workflow, states);
+        return;
+      }
       const input = [
         role.instructions,
+        memory.block,
         ...upstream.map((entry) => `--- ${entry.id} ---\n${entry.text}`),
         `Task: ${task}`,
         outputContractPrompt(role.output ?? { type: 'text' }),

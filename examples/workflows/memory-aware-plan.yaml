@@ -1,0 +1,30 @@
+# Agents sharing project knowledge: nodes opt in to tagged, human-signed project memory.
+# Models can READ memory; only approvers can write it (fh memory add ... --by <you>, passphrase prompt).
+#
+#   npm run fh -- memory add --tag conventions --by <you> --text "Use pnpm, never npm."
+#   npm run fh -- run examples/workflows/memory-aware-plan.yaml --task "Add a /health endpoint"
+#
+# Each use is recorded in telemetry (context.packet.built: entry ids + hashes, never the text).
+id: memory-aware-plan
+version: 1.0.0
+classification: INTERNAL
+
+roles:
+  planner:
+    model: local-planner
+    instructions: Write a short, numbered implementation plan that follows the project conventions.
+  reviewer:
+    model: local-reviewer
+    instructions: Check the plan against the project conventions and security rules.
+
+nodes:
+  - {
+      id: plan,
+      kind: MODEL,
+      role: planner,
+      memory: { tags: [conventions, architecture], maxBytes: 8000 },
+    }
+  - { id: review, kind: MODEL, role: reviewer, memory: { tags: [conventions, security] } }
+
+edges:
+  - { from: plan, to: review }
