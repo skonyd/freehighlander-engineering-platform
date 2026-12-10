@@ -76,3 +76,12 @@ Trade-off, stated plainly: while unlocked, **any process running as your OS user
 longer proof of human presence during the window. Keep the TTL short, lock when done, and treat the
 decision itself (`--approve`/`--deny`) as a human act: nothing here changes that the request hash binds
 exactly what was approved, and `fh run verify` still audits it. For the strictest posture, skip unlock.
+
+## No passphrase at all (`remember`)
+
+`fh approver remember --id <name>` verifies the passphrase once and stores it (mode `0600`) beside the
+key in `~/.freehighlander/approvers/<name>.pass`; from then on no command ever prompts. The key file and
+trust chain are unchanged, so earlier signatures stay valid. **This removes the passphrase as a barrier:**
+anything that can read your home directory can sign, so the signature proves "this machine's user
+account", not "a human just decided". `fh approver forget --id <name>` removes it; `FH_NO_AGENT=1` ignores
+it per command. Choose this only for a single-user development machine.
