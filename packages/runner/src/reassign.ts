@@ -130,3 +130,72 @@ export function reassignRoleInState(
     overrides: [...(state.overrides ?? []), override],
   };
 }
+
+export interface NodeRetry {
+  readonly nodeId: string;
+  readonly reason: string;
+  readonly at: string;
+  /** Set once the runner has recorded the retry in telemetry. */
+  readonly recorded?: boolean;
+}
+
+export function createNodeRetry(input: {
+  readonly nodeId: string;
+  readonly reason: string;
+  readonly now?: Date;
+}): NodeRetry {
+  if (!SAFE.test(input.nodeId)) throw new Error('retry: invalid node id');
+  if (input.reason.trim().length < MIN_REASSIGN_REASON_CHARS) {
+    throw new Error(`retry: --reason needs at least ${MIN_REASSIGN_REASON_CHARS} characters`);
+  }
+  return {
+    nodeId: input.nodeId,
+    reason: input.reason.trim(),
+    at: (input.now ?? new Date()).toISOString(),
+  };
+}
+
+/**
+ * Makes one FAILED node (and the nodes blocked behind it) runnable again with the bindings it already
+ * had. Accepted output, human decisions and consumed budget stay exactly as they were: a retry costs
+ * budget like any other call and never rewrites history.
+ */
+export function retryNodeInState(
+  state: RunState,
+  workflow: Parameters<typeof createInitialNodeStates>[0],
+  retry: NodeRetry,
+): RunState {
+  const current = state.states[retry.nodeId];
+  if (current === undefined) throw new Error(`retry: run has no node "${retry.nodeId}"`);
+  if (current !== 'FAILED') {
+    throw new Error(
+      `retry: node ${retry.nodeId} is ${current}; only a FAILED node can be retried (finished work is never rewritten)`,
+    );
+  }
+  const initial = createInitialNodeStates(workflow);
+  const states: Record<string, string> = {
+    ...state.states,
+    [retry.nodeId]: initial[retry.nodeId] as string,
+  };
+  const outputs = { ...state.outputs };
+  const details = { ...state.details };
+  const artifacts = { ...state.artifacts };
+  delete outputs[retry.nodeId];
+  delete details[retry.nodeId];
+  delete artifacts[retry.nodeId];
+  for (const [id, value] of Object.entries(state.states)) {
+    if (value !== 'BLOCKED') continue;
+    states[id] = initial[id] === 'READY' ? 'READY' : 'PENDING';
+    delete outputs[id];
+    delete details[id];
+    delete artifacts[id];
+  }
+  return {
+    ...state,
+    states,
+    outputs,
+    details,
+    artifacts,
+    retries: [...(state.retries ?? []), retry],
+  };
+}

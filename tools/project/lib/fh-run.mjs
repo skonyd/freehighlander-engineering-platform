@@ -14,12 +14,14 @@ import {
   MockProviderAdapter,
   applyRoleOverrides,
   buildNodeApprovalRequest,
+  createNodeRetry,
   createRoleOverride,
   openFileCircuitStore,
   parseRunnableWorkflow,
   readRunState,
   reassignRoleInState,
   recordOperatorDecision,
+  retryNodeInState,
   runWorkflow,
   signDecision,
   withDecision,
@@ -49,6 +51,8 @@ const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run resume <runId>
        fh run reassign <runId> --role <role> [--to <binding[,binding...]>] --reason "<why, 10+ chars>"
        (without --to the role keeps its current bindings: a plain retry of its failed nodes)
+       fh run reassign <runId> --node <node id> --reason "<why, 10+ chars>"
+       (retry one FAILED node and what is blocked behind it; finished work stays as it is)
        fh run circuits [--reset <providerId>|--reset-all]
        fh run usage               (consumption vs .freehighlander/project-budget.yaml)
        fh run check <workflow> [--repo <path>] [--commands <file>] [--allow-remote-egress] [--offline] [--json]
@@ -161,7 +165,7 @@ ${USAGE}`);
   const parsed = { command: 'reassign', runId };
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
-    if (!['--role', '--to', '--reason'].includes(arg)) {
+    if (!['--role', '--node', '--to', '--reason'].includes(arg)) {
       throw new Error(`unknown option ${arg}
 ${USAGE}`);
     }
@@ -169,9 +173,15 @@ ${USAGE}`);
     if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
     parsed[arg.slice(2)] = value;
   }
-  for (const key of ['role', 'reason']) {
-    if (!parsed[key])
-      throw new Error(`--${key} is required
+  if (!parsed.reason)
+    throw new Error(`--reason is required
+${USAGE}`);
+  if ((parsed.role === undefined) === (parsed.node === undefined)) {
+    throw new Error(`give exactly one of --role or --node
+${USAGE}`);
+  }
+  if (parsed.node !== undefined && parsed.to !== undefined) {
+    throw new Error(`--node retries with the node's current bindings; --to needs --role
 ${USAGE}`);
   }
   return parsed;
@@ -496,6 +506,21 @@ export async function executeFhReassign({ parsed, root, now }) {
   const dir = runsDirectory(root);
   const state = await readRunState(dir, parsed.runId);
   if (!state.workflowFile) throw new Error('run state has no workflow file recorded');
+  if (parsed.node !== undefined) {
+    const spec = await loadWorkflowFile(state.workflowFile, state.overrides);
+    if (spec.workflow.workflowHash !== state.workflowHash) {
+      throw new Error('workflow file changed since the run started; retry refused');
+    }
+    const retry = createNodeRetry({
+      nodeId: parsed.node,
+      reason: parsed.reason,
+      ...(now ? { now } : {}),
+    });
+    const next = retryNodeInState(state, spec.workflow, retry);
+    await writeRunState(dir, next);
+    const reset = Object.keys(next.states).filter((id) => next.states[id] !== state.states[id]);
+    return { runId: state.runId, retry, reset };
+  }
   const retryBindings = parsed.to
     ? undefined
     : (await loadWorkflowFile(state.workflowFile, state.overrides)).roles[parsed.role]?.bindings;
@@ -527,12 +552,19 @@ export async function executeFhReassign({ parsed, root, now }) {
 }
 
 export const formatReassign = (result) =>
-  [
-    `run ${result.runId}: role ${result.override.role} -> ${result.override.bindings.join(', ')}`,
-    `reason: ${result.override.reason}`,
-    `nodes ready to run again: ${result.reset.join(', ') || '(none)'}`,
-    `continue: npm run fh -- run resume ${result.runId}`,
-  ].join('\n');
+  result.retry
+    ? [
+        `run ${result.runId}: retry node ${result.retry.nodeId} (same bindings)`,
+        `reason: ${result.retry.reason}`,
+        `nodes ready to run again: ${result.reset.join(', ') || '(none)'}`,
+        `continue: npm run fh -- run resume ${result.runId}`,
+      ].join('\n')
+    : [
+        `run ${result.runId}: role ${result.override.role} -> ${result.override.bindings.join(', ')}`,
+        `reason: ${result.override.reason}`,
+        `nodes ready to run again: ${result.reset.join(', ') || '(none)'}`,
+        `continue: npm run fh -- run resume ${result.runId}`,
+      ].join('\n');
 
 export async function executeFhResume({
   parsed,

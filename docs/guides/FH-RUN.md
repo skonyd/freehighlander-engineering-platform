@@ -499,6 +499,11 @@ change budget, `apply-changes` in the isolated git worktree, registered tests, r
   empty edit. Telemetry records `kind: repo-worktree-write` with the base revision and tree hash.
 - Nothing is ever written to the real repository by this mode.
 
+To retry **one node** instead of a whole role: `fh run reassign <runId> --node <node id> --reason "..."`. Only a
+FAILED node can be retried; it keeps its bindings, and the nodes blocked behind it become runnable again.
+Accepted outputs, human decisions and consumed budget stay as they were (a retry costs budget like any call).
+The retry is recorded once in telemetry (`policy.decision`, `kind: NODE_RETRY`) when the run resumes.
+
 ### Viewing repository access: `fh dashboard`
 
 `fh dashboard` starts the read-only dashboard (default `127.0.0.1:4310`, `FREEHIGHLANDER_PORT` to change) with a

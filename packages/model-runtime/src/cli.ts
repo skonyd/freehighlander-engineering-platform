@@ -162,9 +162,9 @@ export class CliProviderAdapter implements ProviderAdapter {
     } finally {
       // Best effort: a killed tool may still hold its cwd for a moment (Windows EBUSY) and cleanup must
       // never replace the real failure.
-      await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }).catch(
-        () => undefined,
-      );
+      await Promise.allSettled([
+        rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 }),
+      ]);
     }
   }
 

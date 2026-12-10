@@ -367,6 +367,16 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       at: override.at,
     });
   }
+  for (const retry of resume?.retries ?? []) {
+    if (retry.recorded) continue;
+    await emitter.emit('policy.decision', {
+      kind: 'NODE_RETRY',
+      outcome: 'ALLOW',
+      nodeId: retry.nodeId,
+      reason: retry.reason,
+      at: retry.at,
+    });
+  }
   if (resume && options.egressGrant) {
     await emitter.emit('policy.decision', {
       kind: 'EGRESS_OVERRIDE',
@@ -1886,6 +1896,9 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     bindingPlanHashes,
     ...(resume?.overrides
       ? { overrides: resume.overrides.map((override) => ({ ...override, recorded: true })) }
+      : {}),
+    ...(resume?.retries
+      ? { retries: resume.retries.map((retry) => ({ ...retry, recorded: true })) }
       : {}),
     pendingHuman: Object.fromEntries(pendingHuman),
     decisions,

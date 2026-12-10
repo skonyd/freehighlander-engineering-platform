@@ -178,3 +178,44 @@ test("reassign without --to is a plain retry on the role's current bindings", as
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('reassign --node retries one failed node; role/node/to combinations are validated', async () => {
+  const { root, file } = await sandbox();
+  try {
+    const first = await executeFhRun({
+      parsed: parseFhRunArgs([file, '--task', 'build it']),
+      root,
+    });
+    const runId = first.result.runId;
+    const out = await executeFhReassign({
+      parsed: { command: 'reassign', runId, node: 'plan', reason: 'try the same model again' },
+      root,
+    });
+    assert.equal(out.retry.nodeId, 'plan');
+    assert.ok(out.reset.includes('plan'));
+    assert.match(formatReassign(out), /retry node plan \(same bindings\)/);
+    await assert.rejects(
+      executeFhReassign({
+        parsed: { command: 'reassign', runId, node: 'review', reason: 'review never failed here' },
+        root,
+      }),
+      /only a FAILED node/,
+    );
+    const parse =
+      (...args) =>
+      () =>
+        parseFhRunArgs(['reassign', runId, ...args]);
+    assert.throws(parse('--reason', 'long enough reason'), /exactly one of --role or --node/);
+    assert.throws(
+      parse('--role', 'a', '--node', 'b', '--reason', 'long enough reason'),
+      /exactly one/,
+    );
+    assert.throws(
+      parse('--node', 'plan', '--to', 'x', '--reason', 'long enough reason'),
+      /--to needs --role/,
+    );
+    assert.throws(parse('--node', 'plan'), /--reason is required/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

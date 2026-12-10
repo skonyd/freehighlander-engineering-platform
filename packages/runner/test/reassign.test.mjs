@@ -14,7 +14,9 @@ import {
   createRoleOverride,
   normalizeRepoContextPath,
   parseRunnableWorkflow,
+  createNodeRetry,
   reassignRoleInState,
+  retryNodeInState,
   sha256Hex,
   runWorkflow,
 } from '../dist/index.js';
@@ -233,4 +235,101 @@ test('resume is refused when repoContext or memory settings changed since the ha
     runWorkflow({ ...options(widened), resume: result.state }),
     /repoContext\/memory settings changed/,
   );
+});
+
+test('retrying one failed node keeps everything else and is recorded once in telemetry', async () => {
+  const raw = {
+    ...RAW,
+    providers: {
+      ...RAW.providers,
+      flaky: { type: 'mock', failWith: 'quota_exhausted' },
+      beta: { type: 'mock' },
+    },
+    bindings: {
+      ...RAW.bindings,
+      'plan-alpha': { provider: 'alpha', model: 'm2' },
+      'rev-beta': { provider: 'beta', model: 'm3' },
+    },
+    roles: {
+      planner: { bindings: ['plan-alpha'], instructions: 'Plan.' },
+      reviewer: { bindings: ['rev-beta'], instructions: 'Review.', output: { type: 'verdict' } },
+    },
+    nodes: [
+      { id: 'plan', kind: 'MODEL', role: 'planner' },
+      { id: 'review', kind: 'MODEL', role: 'reviewer' },
+    ],
+    edges: [{ from: 'plan', to: 'review' }],
+  };
+  const spec = parseRunnableWorkflow(raw);
+  // beta fails the first time (quota), then recovers: the node is retried with the same binding
+  let betaCalls = 0;
+  const flakyBeta = {
+    id: 'beta',
+    capabilities: () => new Set(),
+    health: async () => ({ available: true }),
+    invoke: async (request) => {
+      betaCalls += 1;
+      if (betaCalls === 1) {
+        const error = new Error('quota');
+        error.kind = 'quota_exhausted';
+        throw error;
+      }
+      return {
+        output: JSON.stringify({ verdict: 'PASS', reasons: ['fine'] }),
+        model: request.model,
+      };
+    },
+  };
+  const opts = (sink) => ({
+    ...options(spec),
+    sink,
+    providers: {
+      alpha: { adapter: new MockProviderAdapter('alpha'), remote: false },
+      beta: { adapter: flakyBeta, remote: false },
+    },
+  });
+  const first = await runWorkflow(opts(new InMemoryEventSink()));
+  assert.equal(first.state.states.plan, 'PASSED');
+  assert.equal(first.state.states.review, 'FAILED');
+
+  assert.throws(
+    () =>
+      retryNodeInState(
+        first.state,
+        spec.workflow,
+        createNodeRetry({ nodeId: 'plan', reason: 'plan passed already' }),
+      ),
+    /only a FAILED node/,
+  );
+  assert.throws(
+    () =>
+      retryNodeInState(
+        first.state,
+        spec.workflow,
+        createNodeRetry({ nodeId: 'ghost-node', reason: 'no such node here' }),
+      ),
+    /no node/,
+  );
+  assert.throws(
+    () => createNodeRetry({ nodeId: '!', reason: 'long enough reason' }),
+    /invalid node id/,
+  );
+  assert.throws(() => createNodeRetry({ nodeId: 'review', reason: 'short' }), /at least/);
+
+  const state = retryNodeInState(
+    first.state,
+    spec.workflow,
+    createNodeRetry({ nodeId: 'review', reason: 'quota came back' }),
+  );
+  assert.equal(state.states.plan, 'PASSED', 'accepted work is kept');
+  assert.equal(state.states.review, 'PENDING', 'runs again once its predecessors are accepted');
+  assert.equal(state.outputs.plan, first.state.outputs.plan);
+  const sink = new InMemoryEventSink();
+  const second = await runWorkflow({ ...opts(sink), resume: state });
+  assert.equal(second.status, 'COMPLETED');
+  assert.equal(sink.events.filter((e) => e.payload?.kind === 'NODE_RETRY').length, 1);
+  assert.equal(second.state.retries[0].recorded, true);
+  const sink2 = new InMemoryEventSink();
+  await runWorkflow({ ...opts(sink2), resume: second.state });
+  assert.equal(sink2.events.filter((e) => e.payload?.kind === 'NODE_RETRY').length, 0);
 });

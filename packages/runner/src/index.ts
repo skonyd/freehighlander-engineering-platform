@@ -163,7 +163,10 @@ export {
 export {
   MIN_REASSIGN_REASON_CHARS,
   applyRoleOverrides,
+  createNodeRetry,
   createRoleOverride,
   reassignRoleInState,
+  retryNodeInState,
+  type NodeRetry,
   type RoleOverride,
 } from './reassign.js';
