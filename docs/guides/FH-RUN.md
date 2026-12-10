@@ -81,6 +81,40 @@ aday atlanır. API anahtarı: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (yoksa `FH_P
 Provider/binding kimlikleri 3–128 karakter olmalıdır. Çevrimdışı demo:
 `examples/workflows/plan-review-fallback.yaml`.
 
+## Yapılandırılmış çıktı ve inceleme kararı (`output`)
+
+Rol bazında model çıktısının biçimi sözleşmeyle belirlenir. Model çıktısı **güvenilmeyen veridir**:
+tüm yanıt (ya da tek bir ```json bloğu) kesin olarak ayrıştırılır, kısıtlı bir JSON-Schema alt kümesine
+göre doğrulanır; "ilk süslü parantezi bul" gibi sezgiler yoktur.
+
+```yaml
+roles:
+  reviewer:
+    bindings: [reviewer-strong]
+    instructions: Review the change against the plan.
+    output: { type: verdict, repairAttempts: 1 }      # text (varsayılan) | verdict | json
+  extractor:
+    model: local-coder
+    instructions: List the touched files.
+    output:
+      type: json
+      schema: { type: object, required: [files], properties: { files: { type: array, items: { type: string } } } }
+```
+
+- **`verdict`** yerleşik sözleşmedir: `{"verdict": "PASS" | "FAIL" | "NEEDS_HUMAN", "reasons": ["..."]}`.
+  `PASS` devam eder. `FAIL` düğümü başarısız yapar, sonrası bloke olur — bu anlamsal bir sonuçtur,
+  **fallback tetiklemez**. `NEEDS_HUMAN` run'ı insan kararına yükseltir; insan hem incelenen çıktıyı hem
+  modelin kararını görür (`fh run decide`), onaylarsa run devam eder.
+- **`json`** için şema alt kümesi: `type`, `properties`, `required`, `additionalProperties` (varsayılan
+  `false`), `items`, `enum`, `minItems/maxItems`, `minLength/maxLength`, `minimum/maximum`. Desteklenmeyen
+  anahtar (`pattern`, `$ref`, ...) workflow yüklenirken **reddedilir**.
+- **Onarım:** geçersiz yanıtta aynı modele, yalnızca doğrulayıcının şikâyetleriyle (yollar ve kısıtlar,
+  model metni asla yankılanmaz) en fazla `repairAttempts` (0–3, varsayılan 1) kez yeniden sorulur.
+  Onarım sonuç avcılığı değildir ve fallback zincirini ilerletmez; kullanım (token) toplanır.
+- Hâlâ geçersizse düğüm `malformed_output` ile başarısız olur (zincir ilerlemez).
+- Çevrimdışı demo: `examples/workflows/code-review-verdict.yaml` (`mockVerdict: PASS|FAIL|NEEDS_HUMAN`).
+- Artifact yazma hataları artık sağlayıcı hatası olarak değil, çalışma zamanı hatası olarak raporlanır.
+
 ## Paralel dallar (PARALLEL / AGGREGATE)
 
 ```yaml

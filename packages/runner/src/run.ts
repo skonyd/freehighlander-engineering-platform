@@ -20,6 +20,7 @@ import {
   type ProviderCircuitSnapshot,
   type ProviderCircuitTransition,
   type ProviderFailureKind,
+  type ProviderUsage,
 } from '@freehighlander/model-runtime';
 import {
   createInitialNodeStates,
@@ -31,6 +32,13 @@ import {
 import { TelemetryEmitter, newRunId, type EventSink } from '@freehighlander/telemetry';
 
 import { InMemoryCircuitStore, type CircuitStore } from './circuit-store.js';
+import {
+  StructuredOutputError,
+  outputContractPrompt,
+  parseStructuredReply,
+  schemaOf,
+  type Verdict,
+} from './output-schema.js';
 import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
 import type { RunState } from './state-store.js';
 import { DEFAULT_PARALLEL_CONCURRENCY, evaluateGate, type RunnableWorkflowSpec } from './spec.js';
@@ -259,7 +267,9 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       bindingPlanHashes,
       riskTier: spec.riskTier,
       nodeId,
-      upstream: predecessors(nodeId).flatMap((id) =>
+      // Predecessor outputs, plus the node's own output when it carries one (e.g. a NEEDS_HUMAN
+      // verdict), so the human reviews exactly what the model concluded.
+      upstream: [...predecessors(nodeId), nodeId].flatMap((id) =>
         outputs.has(id) ? [{ id, text: outputs.get(id) as string }] : [],
       ),
     });
@@ -299,12 +309,14 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     );
     if (decision.decision === 'APPROVE') {
       set(nodeId, 'PASSED');
-      outputs.set(
-        nodeId,
-        predecessors(nodeId)
-          .flatMap((id) => (outputs.has(id) ? [outputs.get(id) as string] : []))
-          .join('\n'),
-      );
+      if (!outputs.has(nodeId)) {
+        outputs.set(
+          nodeId,
+          predecessors(nodeId)
+            .flatMap((id) => (outputs.has(id) ? [outputs.get(id) as string] : []))
+            .join('\n'),
+        );
+      }
       details.set(nodeId, `approved by ${decision.approverId}`);
     } else {
       set(nodeId, 'FAILED');
@@ -414,7 +426,10 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         role.instructions,
         ...upstream.map((entry) => `--- ${entry.id} ---\n${entry.text}`),
         `Task: ${task}`,
-      ].join('\n\n');
+        outputContractPrompt(role.output ?? { type: 'text' }),
+      ]
+        .filter((part) => part.length > 0)
+        .join('\n\n');
 
       const attempts: Attempt[] = role.bindings
         ? bindingPlans.get(node.role as string)!.bindings.map((binding) => ({
@@ -488,54 +503,53 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
           { ...nodeMeta, model: modelMeta },
         );
         const callStarted = Date.now();
+        const outputSpec = role.output;
+        const schema = outputSpec ? schemaOf(outputSpec) : undefined;
+        const repairLimit =
+          outputSpec && outputSpec.type !== 'text' ? outputSpec.repairAttempts : 0;
+        let produced:
+          { text: string; verdict?: Verdict; usage?: ProviderUsage; repairs: number } | undefined;
         try {
-          const response = await target.adapter.invoke({
-            logicalRole: node.role as string,
-            input: (egress.packet.sanitizedPayload as { input: string }).input,
-            model: attempt.model,
-            ...(attempt.effort ? { effort: attempt.effort } : {}),
-            timeoutMs: options.timeoutMs ?? 120_000,
-          });
-          const outputHash = sha256(response.output);
-          let artifactPath: string | undefined;
-          if (options.artifactDir) {
-            const directory = path.join(options.artifactDir, runId);
-            await mkdir(directory, { recursive: true });
-            artifactPath = path.join(directory, `${node.id}.md`);
-            await writeFile(artifactPath, response.output, { encoding: 'utf8', mode: 0o600 });
+          const baseInput = (egress.packet.sanitizedPayload as { input: string }).input;
+          let currentInput = baseInput;
+          let usage: ProviderUsage | undefined;
+          for (let repairs = 0; ; repairs += 1) {
+            const response = await target.adapter.invoke({
+              logicalRole: node.role as string,
+              input: currentInput,
+              model: attempt.model,
+              ...(attempt.effort ? { effort: attempt.effort } : {}),
+              timeoutMs: options.timeoutMs ?? 120_000,
+            });
+            usage = addUsage(usage, response.usage);
+            if (!schema || !outputSpec) {
+              produced = { text: response.output, repairs, ...(usage ? { usage } : {}) };
+              break;
+            }
+            const parsed = parseStructuredReply(response.output, schema);
+            if (parsed.ok) {
+              produced = {
+                text: parsed.normalized,
+                repairs,
+                ...(usage ? { usage } : {}),
+                ...(outputSpec.type === 'verdict' ? { verdict: parsed.value as Verdict } : {}),
+              };
+              break;
+            }
+            if (repairs >= repairLimit) {
+              throw new StructuredOutputError(parsed.errors, repairs);
+            }
+            // Same model, same request plus the validator's complaints (paths only, no model text):
+            // a repair is not result shopping and never advances the fallback chain.
+            currentInput = `${baseInput}\n\nYour previous reply was invalid (${parsed.errors.join('; ')}). Reply again with ONLY the corrected JSON document.`;
           }
-          artifacts.set(node.id, {
-            hash: outputHash,
-            ...(artifactPath ? { path: artifactPath } : {}),
-          });
-          outputs.set(node.id, response.output);
-          await emitter.emit(
-            'model.call.completed',
-            { nodeId: node.id, outputHash, attempt: index },
-            {
-              ...nodeMeta,
-              model: modelMeta,
-              execution: {
-                status: 'SUCCEEDED',
-                durationMs: Date.now() - callStarted,
-                fallbackCount: index,
-              },
-              usage: response.usage ?? {},
-            },
-          );
-          await emitter.emit(
-            'artifact.created',
-            { nodeId: node.id, outputHash, bytes: Buffer.byteLength(response.output) },
-            { ...nodeMeta, artifactIds: [outputHash] },
-          );
-          await circuitEvent(attempt.providerId, breaker.recordSuccess(nowMs()), nodeMeta, node.id);
-          set(node.id, 'PASSED');
-          succeeded = true;
-          break;
         } catch (error) {
           const kind = (error as { kind?: ProviderFailureKind }).kind;
           const failureClass = failureClassOf(kind);
-          lastDetail = `provider call failed (${kind ?? 'unknown'})`;
+          lastDetail =
+            error instanceof StructuredOutputError
+              ? error.message
+              : `provider call failed (${kind ?? 'unknown'})`;
           lastFailureClass = failureClass;
           await emitter.emit(
             'model.call.completed',
@@ -571,6 +585,78 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
               provider: { id: attempt.providerId, available: false, failureKind: kind },
             },
           );
+        }
+
+        if (produced) {
+          const outputHash = sha256(produced.text);
+          let artifactPath: string | undefined;
+          if (options.artifactDir) {
+            // Outside the provider try/catch: local I/O failures are runtime errors, not provider failures.
+            const directory = path.join(options.artifactDir, runId);
+            await mkdir(directory, { recursive: true });
+            artifactPath = path.join(directory, `${node.id}.md`);
+            await writeFile(artifactPath, produced.text, { encoding: 'utf8', mode: 0o600 });
+          }
+          artifacts.set(node.id, {
+            hash: outputHash,
+            ...(artifactPath ? { path: artifactPath } : {}),
+          });
+          outputs.set(node.id, produced.text);
+          await emitter.emit(
+            'model.call.completed',
+            {
+              nodeId: node.id,
+              outputHash,
+              attempt: index,
+              repairs: produced.repairs,
+              ...(produced.verdict ? { verdict: produced.verdict.verdict } : {}),
+            },
+            {
+              ...nodeMeta,
+              model: modelMeta,
+              execution: {
+                status: 'SUCCEEDED',
+                durationMs: Date.now() - callStarted,
+                fallbackCount: index,
+              },
+              usage: produced.usage ?? {},
+            },
+          );
+          await emitter.emit(
+            'artifact.created',
+            { nodeId: node.id, outputHash, bytes: Buffer.byteLength(produced.text) },
+            { ...nodeMeta, artifactIds: [outputHash] },
+          );
+          await circuitEvent(attempt.providerId, breaker.recordSuccess(nowMs()), nodeMeta, node.id);
+
+          const verdict = produced.verdict;
+          if (verdict?.verdict === 'FAIL') {
+            // A negative review is a semantic result: it fails the node, it never triggers fallback.
+            details.set(node.id, `verdict FAIL: ${verdict.reasons.join('; ')}`);
+            set(node.id, 'FAILED');
+          } else if (verdict?.verdict === 'NEEDS_HUMAN') {
+            details.set(node.id, `verdict NEEDS_HUMAN: ${verdict.reasons.join('; ')}`);
+            set(node.id, 'HUMAN_REQUIRED');
+            const request = approvalFor(node.id);
+            pendingHuman.set(node.id, {
+              requestHash: request.requestHash,
+              evidenceHash: request.evidenceHash,
+            });
+            await emitter.emit(
+              'human.required',
+              {
+                nodeId: node.id,
+                requestHash: request.requestHash,
+                evidenceHash: request.evidenceHash,
+                reason: 'verdict_needs_human',
+              },
+              nodeMeta,
+            );
+          } else {
+            set(node.id, 'PASSED');
+          }
+          succeeded = true;
+          break;
         }
       }
 
@@ -686,6 +772,18 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         : {}),
     })),
   };
+}
+
+function addUsage(
+  total: ProviderUsage | undefined,
+  next: ProviderUsage | undefined,
+): ProviderUsage | undefined {
+  if (!next) return total;
+  const sum = { ...(total ?? {}) } as Record<string, number>;
+  for (const [key, value] of Object.entries(next)) {
+    if (typeof value === 'number') sum[key] = (sum[key] ?? 0) + value;
+  }
+  return sum as ProviderUsage;
 }
 
 function failureClassOf(kind: ProviderFailureKind | undefined): FailureClass {

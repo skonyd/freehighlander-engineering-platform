@@ -224,13 +224,14 @@ async function loadContext(root, state) {
 }
 
 function approvalRequestFor(spec, state, nodeId) {
-  const upstream = spec.workflow.definition.edges
-    .filter((edge) => edge.to === nodeId)
-    .flatMap((edge) =>
-      state.outputs[edge.from] === undefined
-        ? []
-        : [{ id: edge.from, text: state.outputs[edge.from] }],
-    );
+  // Same ordering as the runner: predecessor outputs, then the node's own output (e.g. a verdict).
+  const ids = [
+    ...spec.workflow.definition.edges.filter((edge) => edge.to === nodeId).map((edge) => edge.from),
+    nodeId,
+  ];
+  const upstream = ids.flatMap((id) =>
+    state.outputs[id] === undefined ? [] : [{ id, text: state.outputs[id] }],
+  );
   return {
     upstream,
     request: buildNodeApprovalRequest({
@@ -322,7 +323,10 @@ export function buildNamedProviders(specs, env = process.env) {
   const providers = {};
   for (const [id, definition] of Object.entries(specs)) {
     if (definition.type === 'mock') {
-      providers[id] = { adapter: new MockProviderAdapter(id, definition.failWith), remote: false };
+      providers[id] = {
+        adapter: new MockProviderAdapter(id, definition.failWith, definition.mockVerdict),
+        remote: false,
+      };
     } else {
       const remote = !isLocalEndpoint(definition.baseUrl);
       const apiKey =

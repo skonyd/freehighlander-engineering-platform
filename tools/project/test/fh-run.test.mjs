@@ -288,3 +288,59 @@ test('fh run executes the shipped parallel fan-out/fan-in example offline', asyn
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('fh run executes the verdict example and escalates NEEDS_HUMAN through decide/resume', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-verdict-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const example = path.join(repo, 'examples', 'workflows', 'code-review-verdict.yaml');
+    const passed = await executeFhRun({
+      parsed: parseFhRunArgs([example, '--task', 'Add a health endpoint']),
+      root,
+      env: {},
+    });
+    assert.equal(passed.result.status, 'COMPLETED');
+
+    const { writeFile } = await import('node:fs/promises');
+    const escalating = path.join(root, 'escalate.yaml');
+    await writeFile(
+      escalating,
+      (await readFile(example, 'utf8')).replace('mockVerdict: PASS', 'mockVerdict: NEEDS_HUMAN'),
+      'utf8',
+    );
+    const halted = await executeFhRun({
+      parsed: parseFhRunArgs([escalating, '--task', 'Add a health endpoint']),
+      root,
+      env: {},
+    });
+    assert.equal(halted.result.status, 'HUMAN_REQUIRED');
+    const runId = halted.result.runId;
+
+    const review = parseFhRunArgs(['decide', runId, '--node', 'review']);
+    const reviewed = await executeFhDecide({ parsed: review, root });
+    assert.match(formatDecideSummary(reviewed, review), /NEEDS_HUMAN/);
+
+    const decide = parseFhRunArgs([
+      'decide',
+      runId,
+      '--node',
+      'review',
+      '--approve',
+      '--by',
+      'tester',
+    ]);
+    assert.equal((await executeFhDecide({ parsed: decide, root })).recorded, true);
+    const resumed = await executeFhResume({
+      parsed: parseFhRunArgs(['resume', runId]),
+      root,
+      env: {},
+    });
+    assert.equal(resumed.result.status, 'COMPLETED');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
