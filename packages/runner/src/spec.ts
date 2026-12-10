@@ -20,6 +20,13 @@ export const DEFAULT_CIRCUIT_BREAKER: CircuitBreakerSpec = {
   openDurationMs: 60_000,
 };
 
+export const DEFAULT_PARALLEL_CONCURRENCY = 4;
+export const MAX_PARALLEL_CONCURRENCY = 16;
+
+export interface ParallelSpec {
+  readonly maxConcurrency: number;
+}
+
 export type RiskTier = 'NORMAL' | 'HIGH' | 'CRITICAL';
 
 export interface RoleSpec {
@@ -50,6 +57,7 @@ export interface RunnableWorkflowSpec {
   readonly classification: DataClassification;
   readonly riskTier: RiskTier;
   readonly circuitBreaker: CircuitBreakerSpec;
+  readonly parallel: Readonly<Record<string, ParallelSpec>>;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
   readonly bindings: Readonly<Record<string, BindingSpec>>;
   readonly roles: Readonly<Record<string, RoleSpec>>;
@@ -76,11 +84,25 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
   const edgesRaw = asArray(doc.edges ?? [], 'edges');
 
   const gates: Record<string, GateSpec> = {};
+  const parallel: Record<string, ParallelSpec> = {};
   const nodes = nodesRaw.map((entry, index) => {
     const node = asRecord(entry, `nodes[${index}]`);
     const id = asString(node.id, `nodes[${index}].id`);
     const kind = asString(node.kind, `nodes[${id}].kind`) as WorkflowNodeKind;
     if (node.gate !== undefined) gates[id] = parseGate(node.gate, id);
+    if (kind === 'PARALLEL') {
+      const maxConcurrency = Number(node.maxConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY);
+      if (
+        !Number.isInteger(maxConcurrency) ||
+        maxConcurrency < 1 ||
+        maxConcurrency > MAX_PARALLEL_CONCURRENCY
+      ) {
+        throw new Error(
+          `PARALLEL node ${id} maxConcurrency must be an integer between 1 and ${MAX_PARALLEL_CONCURRENCY}`,
+        );
+      }
+      parallel[id] = { maxConcurrency };
+    }
     return {
       id,
       kind,
@@ -175,6 +197,15 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     }
   }
 
+  for (const node of nodes) {
+    if (node.kind === 'PARALLEL' && edges.filter((edge) => edge.from === node.id).length < 2) {
+      throw new Error(`PARALLEL node ${node.id} requires at least 2 outgoing branches`);
+    }
+    if (node.kind === 'AGGREGATE' && edges.filter((edge) => edge.to === node.id).length < 2) {
+      throw new Error(`AGGREGATE node ${node.id} requires at least 2 incoming branches`);
+    }
+  }
+
   const classification = String(doc.classification ?? 'INTERNAL');
   if (!classifications.has(classification)) {
     throw new Error(`classification must be one of ${[...classifications].join(', ')}`);
@@ -209,6 +240,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     classification: classification as DataClassification,
     riskTier: riskTier as RiskTier,
     circuitBreaker,
+    parallel,
     providers,
     bindings,
     roles,

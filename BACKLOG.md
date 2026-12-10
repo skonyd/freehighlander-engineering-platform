@@ -114,6 +114,7 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [x] `fh run`: provider/binding plans + availability-only fallback (offline demo: `plan-review-fallback.yaml`)
 - [x] `fh run`: HUMAN decision (exact-binding approval request, stale/forged rejection) + resume
 - [x] `fh run`: per-provider circuit breaker with persisted cooldown (`fh run circuits`)
-- [ ] `fh run` next: PARALLEL/LOOP/DEBATE nodes, lineage/replay
+- [x] `fh run`: PARALLEL/AGGREGATE bounded fan-out with deterministic join
+- [ ] `fh run` next: LOOP/DEBATE nodes, lineage/replay
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`
