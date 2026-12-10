@@ -1,0 +1,10 @@
+# Copy to .freehighlander/project-budget.yaml to cap consumption ACROSS runs in a rolling window
+# (e.g. protect subscription quotas). Keys are cli registry ids (codex, claude-code, antigravity) for
+# `type: cli` providers, otherwise the workflow's provider id. `fh run usage` shows consumption.
+schema_version: 1
+window_hours: 24
+total: { max_tokens: 1000000 }
+providers:
+  codex: { max_tokens: 400000, max_calls: 40 }
+  claude-code: { max_tokens: 200000 }
+  antigravity: { max_tokens: 200000 }

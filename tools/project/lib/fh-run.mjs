@@ -23,6 +23,7 @@ import {
   writeRunState,
 } from '../../../packages/runner/dist/index.js';
 import { cliProvider, loadCliRegistry } from './fh-cli-providers.mjs';
+import { constrainByProjectBudget, recordUsage } from './fh-project-budget.mjs';
 import { createMemoryPort } from './fh-memory.mjs';
 import {
   createLocalWorkspacePort,
@@ -43,6 +44,7 @@ const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run decide <runId> --node <id> [--approve|--deny --by <name>]
        fh run resume <runId>
        fh run circuits [--reset <providerId>|--reset-all]
+       fh run usage               (consumption vs .freehighlander/project-budget.yaml)
        fh run check <workflow> [--repo <path>] [--commands <file>] [--allow-remote-egress] [--offline] [--json]
        fh run export-patch <runId> [--out <file>]
        fh run cleanup <runId> [--force]
@@ -56,6 +58,7 @@ options:
   --repo <path>                       git repository COMMAND nodes work on (default: this repository)
   --commands <file>                   operator command registry (default: .freehighlander/commands.yaml)
   --allow-remote-egress --by <approver>  signed operator override (asks your passphrase) for INTERNAL data leaving this machine
+  --ignore-project-budget "<reason>"   run although the project budget window is used up (reason is recorded)
   --json                              print the full result as JSON
 
 env:
@@ -63,6 +66,7 @@ env:
   FH_PROVIDER_API_KEY_<PROVIDER_ID>   per-provider key for providers declared in the workflow file`;
 
 export function parseFhRunArgs(argv) {
+  if (argv[0] === 'usage' && argv.length === 1) return { command: 'usage' };
   if (argv[0] === 'circuits') return parseCircuitsArgs(argv);
   if (argv[0] === 'check') return parseCheckArgs(argv);
   if (argv[0] === 'export-patch') return parseExportArgs(argv);
@@ -78,7 +82,16 @@ export function parseFhRunArgs(argv) {
     } else if (arg === '--allow-remote-egress') {
       options.allowRemoteEgress = true;
     } else if (
-      ['--task', '--provider', '--base-url', '--db', '--repo', '--commands', '--by'].includes(arg)
+      [
+        '--task',
+        '--provider',
+        '--base-url',
+        '--db',
+        '--repo',
+        '--commands',
+        '--by',
+        '--ignore-project-budget',
+      ].includes(arg)
     ) {
       const value = argv[(index += 1)];
       if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
@@ -227,7 +240,15 @@ export async function executeFhRun({
   signal,
   readPassphrase = promptPassphrase,
 }) {
-  const spec = await loadWorkflowFile(path.resolve(root, parsed.file));
+  const loaded = await loadWorkflowFile(path.resolve(root, parsed.file));
+  if (parsed.ignoreProjectBudget !== undefined && parsed.ignoreProjectBudget.trim().length < 10) {
+    throw new Error('--ignore-project-budget needs a reason of at least 10 characters');
+  }
+  const { spec } = await constrainByProjectBudget({
+    root,
+    spec: loaded,
+    ...(parsed.ignoreProjectBudget ? { override: parsed.ignoreProjectBudget } : {}),
+  });
   const dataPolicy = parseDataPolicyYaml(
     await readFile(path.join(root, '.freehighlander', 'data-policy.yaml'), 'utf8'),
   );
@@ -281,6 +302,12 @@ export async function executeFhRun({
   await writeRunState(runsDirectory(root), {
     ...result.state,
     workflowFile: path.resolve(root, parsed.file),
+  });
+  await recordUsage({
+    root,
+    spec,
+    result,
+    ...(parsed.ignoreProjectBudget ? { override: parsed.ignoreProjectBudget } : {}),
   });
   const databasePath = indexRun({ parsed, runtimeDir, eventsFile, env });
   return { result, databasePath, eventsFile };
@@ -477,6 +504,7 @@ export async function executeFhResume({
     resume: state,
   });
   await writeRunState(runsDirectory(root), { ...result.state, workflowFile: state.workflowFile });
+  await recordUsage({ root, spec, result });
   const databasePath = indexRun({ parsed, runtimeDir, eventsFile, env });
   return { result, databasePath, eventsFile };
 }

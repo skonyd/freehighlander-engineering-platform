@@ -133,6 +133,11 @@ if (process.argv[2] === 'run') {
       console.log(formatExportPatch(await executeFhExportPatch({ parsed, root })));
       process.exit(0);
     }
+    if (parsed.command === 'usage') {
+      const budget = await import('./project/lib/fh-project-budget.mjs');
+      console.log(budget.formatUsage(await budget.executeFhUsage({ root })));
+      process.exit(0);
+    }
     if (parsed.command === 'circuits') {
       console.log(formatCircuits(await executeFhCircuits({ parsed, root })));
       process.exit(0);

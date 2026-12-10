@@ -14,13 +14,13 @@ güçlü model: plan → ucuz/yerel model: kod değişikliği (izole worktree) �
 | # | İş paketi | Ağırlık | Durum | Tamamlanma |
 | --- | --- | ---: | --- | ---: |
 | 1.1 | Orkestrasyon çekirdeği: workflow DAG, rol/binding, fallback, devre kesici, PARALLEL/AGGREGATE, insan kararı + resume, telemetri (`fh run`) | 30 | Bitti; LOOP gerekmiyor | %90 |
-| 1.2 | Sağlayıcı kapsamı: OpenAI uyumlu (yerel/açık ağırlıklı dahil), Gemini ve doğal Anthropic (Claude) adaptörü CLI'da bağlı; doğal OpenAI adaptörü yok (OpenAI uyumlu uç kullanılır) | 5 | Bitti (anahtar yönetimi env ile) | %90 |
+| 1.2 | Sağlayıcı kapsamı: **abonelik CLI'ları (`type: cli` — Codex, Claude Code, Antigravity `agy`; gerçek token kullanımı okunur)**, OpenAI uyumlu (yerel/açık ağırlıklı dahil), Gemini ve doğal Anthropic (Claude) adaptörü CLI'da bağlı; doğal OpenAI adaptörü yok (OpenAI uyumlu uç kullanılır) | 5 | Bitti (anahtar yönetimi env ile) | %90 |
 | 1.3 | Yapılandırılmış model çıktısı ve inceleme kararı (şema doğrulamalı PASS/FAIL/NEEDS_HUMAN + gerekçe, onarım) | 10 | Bitti (`output: verdict\|json`) | %100 |
-| 1.4 | Bütçe (token/maliyet/çağrı/süre), düğüm zaman aşımı, iptal | 8 | Bitti (run + rol + sağlayıcı kapsamı). Proje-dönemi (run'lar arası) kapsam ve insan override'ı sonraya | %95 |
+| 1.4 | Bütçe (token/maliyet/çağrı/süre), düğüm zaman aşımı, iptal | 8 | Bitti (run + rol + sağlayıcı kapsamı). Proje-dönemi (run'lar arası, kayan pencere) bütçe + kayıtlı insan override'ı (`--ignore-project-budget`) ve `fh run usage` bitti | %100 |
 | 1.5 | Yan etkili düğümler: izole worktree'de dosya düzenleme, deterministik komut/test, diff kanıtı — control-plane worktree/sandbox/değişiklik bütçesi üzerinden | 25 | Bitti: `COMMAND` apply-changes / run / diff / **GIT_WRITE kapılı yerel commit** (push yok). Kalan: OS düzeyinde izolasyon, yetki onayını run'ın tam revizyonuna bağlama | %90 |
 | 1.6 | "Üreten ≠ inceleyen" bağımsızlık kuralının runner'da zorlanması (yükleme anında, fallback dahil; gerekçeli muafiyet) | 5 | Bitti | %100 |
 | 1.7 | Onay bütünlüğü: parola korumalı Ed25519 imzalı karar + güven zinciri (ajan kendi çıktısını onaylayamaz) | 7 | Bitti; kök `git HEAD`'e sabitlenir, egress override'ı imzalı, onaylayıcı iptali var. Bütçe override'ı, donanım anahtarı sonraya | %100 |
-| 1.8 | Pilot görev: gerçek bir repoda uçtan uca koşu + kılavuz | 10 | Hazırlık bitti (ön kontrol `fh run check`, pilot şablonu, kılavuz, `export-patch`/`cleanup`); gerçek koşu operatörde | %60 |
+| 1.8 | Pilot görev: gerçek bir repoda uçtan uca koşu + kılavuz | 10 | Hazırlık bitti (ön kontrol `fh run check`, pilot şablonu, kılavuz, `export-patch`/`cleanup`); gerçek koşu yapıldı: Claude Code planlar/inceler, Codex kodu yazar (abonelik CLI'ları, API anahtarsız), testler gerçek, imzalı onay + `verify` temiz. Kalan: gerçek bir proje reposunda koşu | %90 |
 
 **Hedef 1 toplam: ≈ %90** — ağırlıklı ortalama (0,9×30 + 0,9×5 + 1,0×10 + 0,95×8 + 0,9×25 + 1,0×5 + 1,0×7 + 0,6×10 = 89,6 / 100). Bu bir efor tahminidir, takvim sözü değildir.
 

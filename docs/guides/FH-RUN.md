@@ -436,3 +436,14 @@ Every CLI provider reports **real** token usage (budgets count it). Fixed per-ca
 Claude Code with tools/skills/MCP disabled ≈ 0.4k, Antigravity ≈ 10k, Codex ≈ 12–15k (more when it works
 agentically). Prefer Claude Code for short planning/review calls and spend Codex/agy calls on substantial work.
 Demos: `examples/workflows/subscription-duo.yaml`, `subscription-trio-debate.yaml`.
+
+## Project-period budget (across runs)
+
+Per-run budgets stop one run; `.freehighlander/project-budget.yaml` (operator-owned; template:
+`project-budget.example.yaml`) caps consumption **across runs in a rolling window** — handy for
+subscription quotas. Every run appends its consumption to `.freehighlander/runtime/usage.jsonl`
+(latest record per run wins; resume updates it). Before a run starts, each provider's remaining allowance
+(keys: cli registry id for `type: cli`, else provider id) and the total are merged into the run's own
+limits (the tighter wins); a used-up scope refuses the run before any model call. Override with
+`--ignore-project-budget "<reason>"` (≥10 chars, recorded in the usage log). `fh run usage` shows
+consumption against the limits. Resumed runs are not re-admitted.
