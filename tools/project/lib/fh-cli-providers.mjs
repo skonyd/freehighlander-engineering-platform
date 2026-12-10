@@ -52,9 +52,11 @@ export async function loadCliRegistry(root) {
     }
     if (
       value.format !== undefined &&
-      !['text', 'claude-json', 'codex-jsonl'].includes(value.format)
+      !['text', 'claude-json', 'codex-jsonl', 'agy-stream-json'].includes(value.format)
     ) {
-      throw new Error(`cli provider ${id}: format must be text, claude-json or codex-jsonl`);
+      throw new Error(
+        `cli provider ${id}: format must be text, claude-json, codex-jsonl or agy-stream-json`,
+      );
     }
     registry[id] = {
       ...(value.format ? { format: value.format } : {}),

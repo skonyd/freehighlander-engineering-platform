@@ -1,0 +1,50 @@
+# Three vendors on subscription logins debate a plan (majority wins; a split escalates to a human):
+# Claude Code writes the plan, then Claude Code, Codex and Antigravity (agy) each take a position.
+# Each CLI call carries a fixed prompt overhead (Codex ~14k, agy ~10k tokens, Claude Code <1k), so keep
+# debates short. Needs the three tools installed and logged in; see .freehighlander/cli-providers.yaml.
+#
+#   npm run fh -- run examples/workflows/subscription-trio-debate.yaml --task "Move sessions to Redis"
+id: subscription-trio-debate
+version: 1.0.0
+classification: PUBLIC
+
+budget:
+  run: { maxModelCalls: 12, maxTokens: 200000, maxWallClockMs: 900000 }
+
+providers:
+  claude-sub: { type: cli, cli: claude-code }
+  codex-sub: { type: cli, cli: codex }
+  agy-sub: { type: cli, cli: antigravity }
+
+bindings:
+  planner-claude: { provider: claude-sub, model: default }
+  judge-claude: { provider: claude-sub, model: default }
+  judge-codex: { provider: codex-sub, model: default }
+  judge-agy: { provider: agy-sub, model: default }
+
+roles:
+  planner: { bindings: [planner-claude], instructions: Write a short numbered plan (max 6 steps). }
+  claude-judge:
+    { bindings: [judge-claude], instructions: You are a pragmatic architect. Judge the plan. }
+  codex-judge:
+    {
+      bindings: [judge-codex],
+      instructions: You are an implementer. Judge whether the plan is buildable.,
+    }
+  agy-judge:
+    { bindings: [judge-agy], instructions: You are a skeptic. Look for risks and hidden costs. }
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - id: decide
+    kind: DEBATE
+    debate:
+      participants: [claude-judge, codex-judge, agy-judge]
+      options: [approve, revise, reject]
+      passOn: [approve]
+      maxRounds: 1
+      strategy: majority
+      question: Is this plan ready to implement as written?
+
+edges:
+  - { from: plan, to: decide }

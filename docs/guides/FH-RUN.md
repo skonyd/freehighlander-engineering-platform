@@ -425,4 +425,14 @@ output-file flag, env allowlist, locality). Workflows cannot pick executables, f
 - The CLI call is a text-in/text-out model call; tools' own agent/edit features are disabled
   (`--sandbox read-only`, `-p`). Code changes still go through `changes` output + COMMAND nodes.
 - API/Ollama providers remain freely mixable per role. Demo: `examples/workflows/subscription-cli.yaml`.
-- Antigravity has no headless CLI today, so it cannot be registered until one exists.
+- Antigravity is supported through its `agy` CLI (see below).
+
+### Antigravity (`agy`) and token overhead
+
+`agy` is registered like the others (`cli: antigravity`); install it with Google's installer
+(`curl -fsSL https://antigravity.google/cli/install.sh | bash`), run `agy` once to sign in, and headless
+calls reuse that session. The prompt is sent over stdin as `stream-json` (argv would expose it to `ps`).
+Every CLI provider reports **real** token usage (budgets count it). Fixed per-call overhead, measured:
+Claude Code with tools/skills/MCP disabled ≈ 0.4k, Antigravity ≈ 10k, Codex ≈ 12–15k (more when it works
+agentically). Prefer Claude Code for short planning/review calls and spend Codex/agy calls on substantial work.
+Demos: `examples/workflows/subscription-duo.yaml`, `subscription-trio-debate.yaml`.

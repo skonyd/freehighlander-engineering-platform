@@ -14,6 +14,8 @@ import type {
   ProviderUsage,
 } from './index.js';
 
+export type CliOutputFormat = 'text' | 'claude-json' | 'codex-jsonl' | 'agy-stream-json';
+
 export interface CliProviderOptions {
   /** Bare executable name resolved through PATH (no path separators, no shell). */
   readonly executable: string;
@@ -34,7 +36,7 @@ export interface CliProviderOptions {
    * `claude -p --output-format json` (answer + real token usage); `codex-jsonl` is `codex exec --json`
    * (real token usage on stdout; the answer still comes from the output file).
    */
-  readonly format?: 'text' | 'claude-json' | 'codex-jsonl';
+  readonly format?: CliOutputFormat;
 }
 
 export class CliProviderInvocationError extends Error {
@@ -99,7 +101,9 @@ export class CliProviderAdapter implements ProviderAdapter {
       args.push(...(this.#options.trailingArgs ?? []));
       const result = await this.#run(
         args,
-        request.input,
+        this.#options.format === 'agy-stream-json'
+          ? `${JSON.stringify({ event: 'user', message: { content: request.input } })}\n`
+          : request.input,
         request.timeoutMs,
         this.#options.maxOutputBytes ?? 4 * 1024 * 1024,
         scratch,
@@ -188,7 +192,9 @@ export class CliProviderAdapter implements ProviderAdapter {
 
 function classify(text: string): ProviderFailureKind {
   if (
-    /oauth|log ?in|sign ?in|unauthori[sz]ed|not authenticated|session expired|401|403/i.test(text)
+    /oauth|log ?in|sign ?in|unauthori[sz]ed|not authenticated|authentication required|session expired|401|403/i.test(
+      text,
+    )
   )
     return 'auth_unavailable';
   if (/quota|usage limit|credits?|exhaust/i.test(text)) return 'quota_exhausted';
@@ -209,11 +215,33 @@ function buildUsage(input: number, cached: number | undefined, output: number): 
 }
 
 function parseStdout(
-  format: 'text' | 'claude-json' | 'codex-jsonl',
+  format: CliOutputFormat,
   stdout: string,
 ): { text: string; usage?: ProviderUsage } {
   if (format === 'text') return { text: stdout };
   try {
+    if (format === 'agy-stream-json') {
+      for (const line of stdout.split('\n')) {
+        if (!line.startsWith('{')) continue;
+        const event = JSON.parse(line) as { event?: string; result?: Record<string, unknown> };
+        if (event.event !== 'result' || !event.result) continue;
+        const r = event.result;
+        if (r.status !== 'SUCCESS') {
+          throw new CliProviderInvocationError(
+            `agy reported ${String(r.status)}: ${String(r.error ?? r.response ?? '').slice(0, 300)}`,
+            classify(JSON.stringify(r)),
+          );
+        }
+        const u = (r.usage ?? {}) as Record<string, unknown>;
+        const input = (count(u.input_tokens) ?? 0) + (count(u.cache_read_tokens) ?? 0);
+        const output = (count(u.output_tokens) ?? 0) + (count(u.thinking_tokens) ?? 0);
+        return {
+          text: typeof r.response === 'string' ? r.response : '',
+          usage: buildUsage(input, count(u.cache_read_tokens), output),
+        };
+      }
+      return { text: '' };
+    }
     if (format === 'claude-json') {
       const doc = JSON.parse(stdout) as { result?: unknown; usage?: Record<string, unknown> };
       const text = typeof doc.result === 'string' ? doc.result : '';
@@ -237,7 +265,8 @@ function parseStdout(
       }
     }
     return { text: '', ...(usage ? { usage } : {}) };
-  } catch {
+  } catch (error) {
+    if (error instanceof CliProviderInvocationError) throw error;
     throw new CliProviderInvocationError('cli stdout is not the expected JSON', 'malformed_output');
   }
 }
