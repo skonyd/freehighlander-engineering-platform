@@ -40,6 +40,9 @@ const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run decide <runId> --node <id> [--approve|--deny --by <name>]
        fh run resume <runId>
        fh run circuits [--reset <providerId>|--reset-all]
+       fh run check <workflow> [--repo <path>] [--commands <file>] [--allow-remote-egress] [--offline] [--json]
+       fh run export-patch <runId> [--out <file>]
+       fh run cleanup <runId> [--force]
 
 options:
   --provider mock|openai-compatible   default: mock (offline, deterministic)
@@ -56,6 +59,9 @@ env:
 
 export function parseFhRunArgs(argv) {
   if (argv[0] === 'circuits') return parseCircuitsArgs(argv);
+  if (argv[0] === 'check') return parseCheckArgs(argv);
+  if (argv[0] === 'export-patch') return parseExportArgs(argv);
+  if (argv[0] === 'cleanup') return parseCleanupArgs(argv);
   if (argv[0] === 'decide' || argv[0] === 'resume') return parseSubcommand(argv);
   const options = { provider: 'mock', json: false };
   const positional = [];
@@ -86,6 +92,49 @@ export function parseFhRunArgs(argv) {
     throw new Error('--base-url is required for the openai-compatible provider');
   }
   return { ...options, file: positional[0] };
+}
+
+function parseCheckArgs(argv) {
+  const parsed = { command: 'check', json: false, offline: false };
+  const positional = [];
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--json') parsed.json = true;
+    else if (arg === '--offline') parsed.offline = true;
+    else if (arg === '--allow-remote-egress') parsed.allowRemoteEgress = true;
+    else if (arg === '--repo' || arg === '--commands') {
+      const value = argv[(index += 1)];
+      if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
+      parsed[arg.slice(2)] = value;
+    } else if (arg.startsWith('--')) throw new Error(`unknown option ${arg}\n${USAGE}`);
+    else positional.push(arg);
+  }
+  if (positional.length !== 1) throw new Error(`workflow file is required\n${USAGE}`);
+  return { ...parsed, file: positional[0] };
+}
+
+function parseCleanupArgs(argv) {
+  const [, runId, ...rest] = argv;
+  if (!runId || runId.startsWith('--')) throw new Error(`run id is required\n${USAGE}`);
+  const parsed = { command: 'cleanup', runId, force: false };
+  for (const arg of rest) {
+    if (arg !== '--force') throw new Error(`unknown option ${arg}\n${USAGE}`);
+    parsed.force = true;
+  }
+  return parsed;
+}
+
+function parseExportArgs(argv) {
+  const [, runId, ...rest] = argv;
+  if (!runId || runId.startsWith('--')) throw new Error(`run id is required\n${USAGE}`);
+  const parsed = { command: 'export-patch', runId };
+  for (let index = 0; index < rest.length; index += 1) {
+    if (rest[index] !== '--out') throw new Error(`unknown option ${rest[index]}\n${USAGE}`);
+    const value = rest[(index += 1)];
+    if (value === undefined || value.startsWith('--')) throw new Error('--out requires a value');
+    parsed.out = value;
+  }
+  return parsed;
 }
 
 function parseCircuitsArgs(argv) {
