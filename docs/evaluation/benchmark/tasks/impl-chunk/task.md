@@ -1,0 +1,1 @@
+Implement `chunk(array, size)` in src/chunk.mjs: split an array into consecutive arrays of length `size` (the last may be shorter). Throw a RangeError when size is not a positive integer. Add tests in tests/ and make `node --test` pass.

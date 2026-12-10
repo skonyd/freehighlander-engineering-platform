@@ -13,7 +13,7 @@ default:
 providers:
   # key = cli registry id for `type: cli` providers, otherwise the provider id from the workflow
   claude-code: { mode: worktree-read }
-  codex: { mode: worktree-read }
+  codex: { mode: worktree-write }
 
 limits:
   maxFiles: 40

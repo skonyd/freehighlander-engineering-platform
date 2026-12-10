@@ -1,0 +1,1 @@
+Implement the class `LruCache` in src/lru.mjs: constructor(capacity), get(key) (undefined when missing; a hit marks the key most recently used), set(key, value) (evicts the least recently used entry when over capacity), and a `size` getter. Add tests in tests/ and make `node --test` pass.

@@ -1,0 +1,269 @@
+{
+  "date": "2026-12-10T20:28:34.083Z",
+  "rows": [
+    {
+      "task": "fix-csv-quotes",
+      "mode": "claude",
+      "ms": 6873,
+      "tokens": 130277,
+      "outputTokens": 616,
+      "costUsd": 0.086003,
+      "turns": 4,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-csv-quotes",
+      "mode": "codex",
+      "ms": 42114,
+      "tokens": 124459,
+      "outputTokens": 863,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-csv-quotes",
+      "mode": "fh",
+      "ms": 97055,
+      "status": "COMPLETED",
+      "runId": "b2253625-6a7c-4377-be8d-612da9fec489",
+      "interventions": 0,
+      "tokens": 163464,
+      "modelCalls": 3,
+      "patchApplied": true,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-duration",
+      "mode": "claude",
+      "ms": 7593,
+      "tokens": 131484,
+      "outputTokens": 538,
+      "costUsd": 0.0835107,
+      "turns": 4,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-duration",
+      "mode": "codex",
+      "ms": 32799,
+      "tokens": 102106,
+      "outputTokens": 557,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-duration",
+      "mode": "fh",
+      "ms": 93062,
+      "status": "COMPLETED",
+      "runId": "e41005b6-6ae1-4e86-80cc-f0a0dd1353bc",
+      "interventions": 0,
+      "tokens": 162710,
+      "modelCalls": 3,
+      "patchApplied": true,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-pad-date",
+      "mode": "claude",
+      "ms": 7018,
+      "tokens": 131363,
+      "outputTokens": 500,
+      "costUsd": 0.08296250000000001,
+      "turns": 4,
+      "passed": false,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-pad-date",
+      "mode": "codex",
+      "ms": 33860,
+      "tokens": 101528,
+      "outputTokens": 423,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-pad-date",
+      "mode": "fh",
+      "ms": 93571,
+      "status": "COMPLETED",
+      "runId": "ce3c88b8-0c3a-41fb-a272-f3ac203655ad",
+      "interventions": 0,
+      "tokens": 158049,
+      "modelCalls": 3,
+      "patchApplied": true,
+      "passed": false,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-slugify",
+      "mode": "claude",
+      "ms": 8630,
+      "tokens": 131300,
+      "outputTokens": 492,
+      "costUsd": 0.0825728,
+      "turns": 4,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-slugify",
+      "mode": "codex",
+      "ms": 26855,
+      "tokens": 100815,
+      "outputTokens": 297,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-slugify",
+      "mode": "fh",
+      "ms": 92176,
+      "status": "COMPLETED",
+      "runId": "931fe703-0a7a-46c6-8ec5-01e6c124ae2a",
+      "interventions": 0,
+      "tokens": 172705,
+      "modelCalls": 3,
+      "patchApplied": true,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-sum-range",
+      "mode": "claude",
+      "ms": 6840,
+      "tokens": 131128,
+      "outputTokens": 401,
+      "costUsd": 0.0814792,
+      "turns": 4,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-sum-range",
+      "mode": "codex",
+      "ms": 29038,
+      "tokens": 101362,
+      "outputTokens": 339,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "fix-sum-range",
+      "mode": "fh",
+      "ms": 60833,
+      "status": "COMPLETED",
+      "runId": "23684a6c-62f7-4ada-9351-b727da2159ec",
+      "interventions": 0,
+      "tokens": 201533,
+      "modelCalls": 3,
+      "patchApplied": true,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "impl-chunk",
+      "mode": "claude",
+      "ms": 13322,
+      "tokens": 223652,
+      "outputTokens": 1488,
+      "costUsd": 0.10600889999999999,
+      "turns": 6,
+      "passed": true,
+      "ownTestFiles": 2
+    },
+    {
+      "task": "impl-chunk",
+      "mode": "codex",
+      "ms": 38290,
+      "tokens": 103071,
+      "outputTokens": 792,
+      "passed": true,
+      "ownTestFiles": 2
+    },
+    {
+      "task": "impl-chunk",
+      "mode": "fh",
+      "ms": 103169,
+      "status": "COMPLETED",
+      "runId": "968839b4-64cd-4f87-abeb-e8f37e8a0c7c",
+      "interventions": 0,
+      "tokens": 188706,
+      "modelCalls": 3,
+      "patchApplied": true,
+      "passed": true,
+      "ownTestFiles": 2
+    },
+    {
+      "task": "impl-lru",
+      "mode": "claude",
+      "ms": 18484,
+      "tokens": 227248,
+      "outputTokens": 2548,
+      "costUsd": 0.1207781,
+      "turns": 6,
+      "passed": true,
+      "ownTestFiles": 2
+    },
+    {
+      "task": "impl-lru",
+      "mode": "codex",
+      "ms": 46746,
+      "tokens": 125398,
+      "outputTokens": 1167,
+      "passed": true,
+      "ownTestFiles": 2
+    },
+    {
+      "task": "impl-lru",
+      "mode": "fh",
+      "ms": 142123,
+      "status": "COMPLETED",
+      "runId": "40182a52-4bec-4814-84de-ce7a1482d6de",
+      "interventions": 0,
+      "tokens": 254169,
+      "modelCalls": 3,
+      "patchApplied": true,
+      "passed": true,
+      "ownTestFiles": 2
+    },
+    {
+      "task": "refactor-dedupe",
+      "mode": "claude",
+      "ms": 7367,
+      "tokens": 131609,
+      "outputTokens": 501,
+      "costUsd": 0.08349619999999999,
+      "turns": 4,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "refactor-dedupe",
+      "mode": "codex",
+      "ms": 36325,
+      "tokens": 123771,
+      "outputTokens": 574,
+      "passed": true,
+      "ownTestFiles": 1
+    },
+    {
+      "task": "refactor-dedupe",
+      "mode": "fh",
+      "ms": 114556,
+      "status": "COMPLETED",
+      "runId": "bef79b6f-ba56-4504-b355-8c103dfbb557",
+      "interventions": 0,
+      "tokens": 227177,
+      "modelCalls": 3,
+      "patchApplied": true,
+      "passed": true,
+      "ownTestFiles": 1
+    }
+  ]
+}
