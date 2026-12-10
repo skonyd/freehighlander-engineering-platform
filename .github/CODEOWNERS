@@ -12,6 +12,7 @@
 /packages/model-runtime/ @skonyd
 /packages/evidence/ @skonyd
 /packages/persistence/ @skonyd
+/packages/runner/ @skonyd
 /packages/security/ @skonyd
 /packages/v2-compat/ @skonyd
 /tools/project/ @skonyd

@@ -6,6 +6,7 @@ import {
   prepareProviderEgress,
   verifyHumanDecisionBinding,
   type DataPolicy,
+  type HumanApprovalRequest,
   type HumanDecision,
 } from '@freehighlander/governance';
 import type { FailureClass } from '@freehighlander/telemetry';
@@ -48,6 +49,7 @@ import {
   schemaOf,
   type Verdict,
 } from './output-schema.js';
+import type { DecisionVerification } from './approvers.js';
 import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
 import type { RunState } from './state-store.js';
 import { DEFAULT_PARALLEL_CONCURRENCY, evaluateGate, type RunnableWorkflowSpec } from './spec.js';
@@ -88,6 +90,14 @@ export interface RunWorkflowOptions {
   readonly resume?: RunState;
   /** Circuit-breaker state shared across runs (default: in-memory, fresh per run). */
   readonly circuitStore?: CircuitStore;
+  /**
+   * When set, every recorded human decision must pass this check (e.g. a signature from a trusted
+   * approver) before it is applied; decisions that fail stay rejected and the node keeps waiting.
+   */
+  readonly verifyDecision?: (
+    request: HumanApprovalRequest,
+    decision: HumanDecision,
+  ) => DecisionVerification;
   /** Abort to stop starting new nodes; in-flight nodes finish and the run can be resumed. */
   readonly signal?: AbortSignal;
   /** Wall clock in ms for circuit decisions (injectable for tests). */
@@ -306,6 +316,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       !verifyHumanDecisionBinding(request, decision)
     ) {
       details.set(nodeId, 'human decision rejected: stale evidence or invalid binding');
+      continue;
+    }
+    const verification = options.verifyDecision?.(request, decision);
+    if (verification && !verification.ok) {
+      details.set(nodeId, `human decision rejected: ${verification.reason}`);
       continue;
     }
     pendingHuman.delete(nodeId);

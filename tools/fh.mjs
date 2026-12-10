@@ -2,6 +2,32 @@
 
 import { parseFhResumeArgs, runFhResume } from './project/lib/fh-resume-command.mjs';
 
+if (process.argv[2] === 'approver') {
+  try {
+    const {
+      executeApproverInit,
+      executeApproverList,
+      formatApproverInit,
+      formatApproverList,
+      parseApproverArgs,
+    } = await import('./project/lib/fh-approver.mjs');
+    const { findRepoRoot } = await import('./project/lib/state.mjs');
+    const parsed = parseApproverArgs(process.argv.slice(3));
+    const root = await findRepoRoot();
+    console.log(
+      parsed.command === 'init'
+        ? formatApproverInit(await executeApproverInit({ parsed, root }))
+        : formatApproverList(await executeApproverList({ root })),
+    );
+    process.exit(0);
+  } catch (error) {
+    console.error(
+      `FreeHighlander fh approver FAIL: ${error instanceof Error ? error.message : error}`,
+    );
+    process.exit(1);
+  }
+}
+
 if (process.argv[2] === 'run') {
   try {
     const {

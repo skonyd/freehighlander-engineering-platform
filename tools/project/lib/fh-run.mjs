@@ -14,9 +14,17 @@ import {
   readRunState,
   recordOperatorDecision,
   runWorkflow,
+  signDecision,
   withDecision,
   writeRunState,
 } from '../../../packages/runner/dist/index.js';
+import {
+  approverHome,
+  loadKey,
+  loadTrust,
+  promptPassphrase,
+  trustedDecisionVerifier,
+} from './fh-approver.mjs';
 import { JsonlFileEventSink } from '../../../packages/telemetry/dist/index.js';
 
 const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
@@ -246,8 +254,17 @@ function approvalRequestFor(spec, state, nodeId) {
   };
 }
 
-/** Review (no decision flag) or record an operator decision for a halted HUMAN node. */
-export async function executeFhDecide({ parsed, root }) {
+/**
+ * Review (no decision flag) or record a signed operator decision for a halted HUMAN node.
+ * `--by` is a trusted approver id; the decision is signed with that approver's passphrase-protected
+ * key, so only someone who can type the passphrase can approve or deny.
+ */
+export async function executeFhDecide({
+  parsed,
+  root,
+  env = process.env,
+  readPassphrase = promptPassphrase,
+}) {
   const state = await readRunState(runsDirectory(root), parsed.runId);
   const { spec } = await loadContext(root, state);
   const pending = state.pendingHuman[parsed.node];
@@ -259,9 +276,25 @@ export async function executeFhDecide({ parsed, root }) {
     throw new Error('approval request no longer matches the run state (stale evidence)');
   }
   if (!parsed.decision) return { recorded: false, request, upstream, state };
-  if (!parsed.by) throw new Error('--by <approver name> is required to record a decision');
+  if (!parsed.by) throw new Error('--by <approver id> is required to record a decision');
 
-  const decision = recordOperatorDecision(request, parsed.by, parsed.decision);
+  const trust = await loadTrust(root);
+  if (!trust.trusted.has(parsed.by)) {
+    throw new Error(`approver ${parsed.by} is not trusted (see: fh approver list)`);
+  }
+  const privateKey = await loadKey(
+    approverHome(env),
+    parsed.by,
+    readPassphrase,
+    'Passphrase for approver',
+  );
+  const decision = signDecision(
+    privateKey,
+    recordOperatorDecision(request, parsed.by, parsed.decision),
+  );
+  const verification = trustedDecisionVerifier(trust)(request, decision);
+  if (!verification.ok)
+    throw new Error(`signed decision failed verification: ${verification.reason}`);
   await writeRunState(runsDirectory(root), withDecision(state, parsed.node, decision));
   return { recorded: true, request, upstream, decision, state };
 }
@@ -280,7 +313,7 @@ export function formatDecideSummary(outcome, parsed) {
     '--- reviewed output ---',
     ...outcome.upstream.map((entry) => `[${entry.id}]\n${entry.text}`),
     '--- end ---',
-    `decide: npm run fh -- run decide ${parsed.runId} --node ${parsed.node} --approve|--deny --by <your name>`,
+    `decide: npm run fh -- run decide ${parsed.runId} --node ${parsed.node} --approve|--deny --by <approver id>  (asks for your passphrase)`,
   ].join('\n');
 }
 
@@ -314,6 +347,7 @@ export async function executeFhResume({ parsed, root, env = process.env, signal 
     policyApproved: parsed.allowRemoteEgress === true,
     artifactDir: path.join(runtimeDir, 'artifacts'),
     ...(signal ? { signal } : {}),
+    verifyDecision: trustedDecisionVerifier(await loadTrust(root)),
     resume: state,
   });
   await writeRunState(runsDirectory(root), { ...result.state, workflowFile: state.workflowFile });
