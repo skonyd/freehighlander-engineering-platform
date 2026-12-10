@@ -11,6 +11,7 @@ import type {
   ProviderHealth,
   ProviderRequest,
   ProviderResponse,
+  ProviderUsage,
 } from './index.js';
 
 export interface CliProviderOptions {
@@ -28,6 +29,12 @@ export interface CliProviderOptions {
   readonly envAllowlist?: readonly string[];
   readonly env?: Readonly<Record<string, string | undefined>>;
   readonly maxOutputBytes?: number;
+  /**
+   * How to read the tool's stdout: `text` (default) is the answer itself; `claude-json` is
+   * `claude -p --output-format json` (answer + real token usage); `codex-jsonl` is `codex exec --json`
+   * (real token usage on stdout; the answer still comes from the output file).
+   */
+  readonly format?: 'text' | 'claude-json' | 'codex-jsonl';
 }
 
 export class CliProviderInvocationError extends Error {
@@ -103,16 +110,16 @@ export class CliProviderAdapter implements ProviderAdapter {
           classify(`${result.stderr}\n${result.stdout}`),
         );
       }
+      const parsed = parseStdout(this.#options.format ?? 'text', result.stdout);
       const output = (
-        this.#options.outputFileFlag
-          ? await readFile(outFile, 'utf8').catch(() => '')
-          : result.stdout
+        this.#options.outputFileFlag ? await readFile(outFile, 'utf8').catch(() => '') : parsed.text
       ).trim();
       if (!output)
         throw new CliProviderInvocationError('cli produced no output', 'malformed_output');
       return {
         output,
         model: request.model,
+        ...(parsed.usage ? { usage: parsed.usage } : {}),
         latencyMs: measureMonotonicDuration(startedAt, performance.now()).durationMs,
       };
     } finally {
@@ -187,4 +194,50 @@ function classify(text: string): ProviderFailureKind {
   if (/quota|usage limit|credits?|exhaust/i.test(text)) return 'quota_exhausted';
   if (/rate.?limit|429|too many requests/i.test(text)) return 'rate_limited';
   return 'provider_unavailable';
+}
+
+const count = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+function buildUsage(input: number, cached: number | undefined, output: number): ProviderUsage {
+  return {
+    inputTokens: input,
+    ...(cached === undefined ? {} : { cachedInputTokens: cached }),
+    outputTokens: output,
+    totalTokens: input + output,
+  };
+}
+
+function parseStdout(
+  format: 'text' | 'claude-json' | 'codex-jsonl',
+  stdout: string,
+): { text: string; usage?: ProviderUsage } {
+  if (format === 'text') return { text: stdout };
+  try {
+    if (format === 'claude-json') {
+      const doc = JSON.parse(stdout) as { result?: unknown; usage?: Record<string, unknown> };
+      const text = typeof doc.result === 'string' ? doc.result : '';
+      const u = doc.usage ?? {};
+      const cachedRead = count(u.cache_read_input_tokens) ?? 0;
+      const input =
+        (count(u.input_tokens) ?? 0) + (count(u.cache_creation_input_tokens) ?? 0) + cachedRead;
+      return { text, usage: buildUsage(input, cachedRead, count(u.output_tokens) ?? 0) };
+    }
+    let usage: ProviderUsage | undefined;
+    for (const line of stdout.split('\n')) {
+      if (!line.startsWith('{')) continue;
+      const event = JSON.parse(line) as { type?: string; usage?: Record<string, unknown> };
+      if (event.type === 'turn.completed' && event.usage) {
+        usage = buildUsage(
+          count(event.usage.input_tokens) ?? 0,
+          count(event.usage.cached_input_tokens),
+          (count(event.usage.output_tokens) ?? 0) +
+            (count(event.usage.reasoning_output_tokens) ?? 0),
+        );
+      }
+    }
+    return { text: '', ...(usage ? { usage } : {}) };
+  } catch {
+    throw new CliProviderInvocationError('cli stdout is not the expected JSON', 'malformed_output');
+  }
 }

@@ -50,7 +50,14 @@ export async function loadCliRegistry(root) {
     if (value.locality !== undefined && !['LOCAL', 'REMOTE'].includes(value.locality)) {
       throw new Error(`cli provider ${id}: locality must be LOCAL or REMOTE`);
     }
+    if (
+      value.format !== undefined &&
+      !['text', 'claude-json', 'codex-jsonl'].includes(value.format)
+    ) {
+      throw new Error(`cli provider ${id}: format must be text, claude-json or codex-jsonl`);
+    }
     registry[id] = {
+      ...(value.format ? { format: value.format } : {}),
       executable: value.executable,
       args: strings(value.args, `cli provider ${id}: args`),
       trailingArgs: strings(value.trailing_args, `cli provider ${id}: trailing_args`),
@@ -76,6 +83,7 @@ export function cliProvider(id, definition, registry, env) {
       args: entry.args,
       trailingArgs: entry.trailingArgs,
       envAllowlist: entry.env,
+      ...(entry.format ? { format: entry.format } : {}),
       env,
       ...(entry.modelFlag ? { modelFlag: entry.modelFlag } : {}),
       ...(entry.outputFileFlag ? { outputFileFlag: entry.outputFileFlag } : {}),

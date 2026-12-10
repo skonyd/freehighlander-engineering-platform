@@ -100,3 +100,75 @@ test('timeout, empty output, missing binary', async () => {
   assert.equal((await missing.health()).available, false);
   await assert.rejects(missing.invoke({ ...request, input: '' }), { kind: 'malformed_output' });
 });
+
+test('claude-json: answer and real usage (cache counted as input) are read from stdout', async () => {
+  const { env } = await fake(
+    `console.log(JSON.stringify({result:'hi',usage:{input_tokens:2,cache_creation_input_tokens:10,cache_read_input_tokens:8,output_tokens:5}}));`,
+  );
+  const response = await new CliProviderAdapter('t', {
+    executable: 'faketool',
+    format: 'claude-json',
+    env,
+  }).invoke(request);
+  assert.equal(response.output, 'hi');
+  assert.deepEqual(response.usage, {
+    inputTokens: 20,
+    cachedInputTokens: 8,
+    outputTokens: 5,
+    totalTokens: 25,
+  });
+  const bare = await fake(`console.log(JSON.stringify({result:'x'}));`);
+  const noUsage = await new CliProviderAdapter('t', {
+    executable: 'faketool',
+    format: 'claude-json',
+    env: bare.env,
+  }).invoke(request);
+  assert.equal(noUsage.usage.totalTokens, 0);
+  const bad = await fake(`console.log('not json');`);
+  await assert.rejects(
+    new CliProviderAdapter('t', {
+      executable: 'faketool',
+      format: 'claude-json',
+      env: bad.env,
+    }).invoke(request),
+    { kind: 'malformed_output' },
+  );
+  const notText = await fake(`console.log(JSON.stringify({result:5}));`);
+  await assert.rejects(
+    new CliProviderAdapter('t', {
+      executable: 'faketool',
+      format: 'claude-json',
+      env: notText.env,
+    }).invoke(request),
+    { kind: 'malformed_output' },
+  );
+});
+
+test('codex-jsonl: usage from turn.completed, answer from the output file, noise lines ignored', async () => {
+  const { env } = await fake(
+    `const a=process.argv;require('fs').writeFileSync(a[a.indexOf('-o')+1],'answer');console.log('banner');console.log(JSON.stringify({type:'turn.completed',usage:{input_tokens:100,cached_input_tokens:90,output_tokens:4,reasoning_output_tokens:1}}));`,
+  );
+  const response = await new CliProviderAdapter('t', {
+    executable: 'faketool',
+    format: 'codex-jsonl',
+    outputFileFlag: '-o',
+    env,
+  }).invoke(request);
+  assert.equal(response.output, 'answer');
+  assert.deepEqual(response.usage, {
+    inputTokens: 100,
+    cachedInputTokens: 90,
+    outputTokens: 5,
+    totalTokens: 105,
+  });
+  const none = await fake(
+    `const a=process.argv;require('fs').writeFileSync(a[a.indexOf('-o')+1],'answer');console.log(JSON.stringify({type:'other'}));`,
+  );
+  const noUsage = await new CliProviderAdapter('t', {
+    executable: 'faketool',
+    format: 'codex-jsonl',
+    outputFileFlag: '-o',
+    env: none.env,
+  }).invoke(request);
+  assert.equal(noUsage.usage, undefined);
+});

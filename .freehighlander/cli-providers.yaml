@@ -6,7 +6,8 @@ schema_version: 1
 providers:
   codex:
     executable: codex
-    args: [exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --color, never]
+    args: [exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --color, never, --json]
+    format: codex-jsonl
     model_flag: --model
     output_file_flag: -o
     trailing_args: ['-']
@@ -14,7 +15,21 @@ providers:
     locality: REMOTE
   claude-code:
     executable: claude
-    args: [-p, --no-session-persistence]
+    # Text-in/text-out only: no tools, no skills/MCP/settings, tiny system prompt (cuts ~19k -> <1k tokens).
+    args:
+      - -p
+      - --no-session-persistence
+      - --output-format
+      - json
+      - --tools
+      - ''
+      - --disable-slash-commands
+      - --strict-mcp-config
+      - --setting-sources
+      - ''
+      - --system-prompt
+      - You are one model in a multi-model pipeline. Follow the instructions in the prompt exactly.
+    format: claude-json
     model_flag: --model
     env: [PATH, HOME]
     locality: REMOTE
