@@ -30,6 +30,8 @@ npm run fh -- run circuits [--reset <providerId>|--reset-all]
 npm run fh -- run check <workflow> [--repo <yol>] [--offline]      # ön kontrol: model çağırmaz
 npm run fh -- run export-patch <runId> [--out <dosya>]             # onaylanmış değişikliği patch olarak yazar
 npm run fh -- run cleanup <runId> [--force]                        # worktree'yi kaldırır
+npm run fh -- run verify <runId>                                   # çevrimdışı bütünlük denetimi
+npm run fh -- run lineage <runId> [--json]                         # run'ın dijital izi (kim/ne/hangi model)
 ```
 
 Gerçek bir proje için adım adım: [PILOT kılavuzu](PILOT.md).
@@ -119,6 +121,18 @@ yazan tüm atalar (planlayıcı gibi dolaylı düğümler dahil değildir — g�
 - Tek model varsa (ör. pilot) kural **gerekçeyle** bırakılabilir ve kayıt altına alınır:
   `independence: { enforce: false, reason: "pilot: tek yerel model" }` — `run.started` olayında
   `independence: WAIVED` ve gerekçe görünür. Son onay yine imzalı insan kararıdır.
+
+## Denetim: `verify` ve `lineage`
+
+- **`fh run verify <runId>`** model çağırmadan ve hiçbir şeyi değiştirmeden bir run'ı denetler: workflow dosyası run'dan beri
+  değişti mi (hash), artifact dosyalarının baytları kayıtlı hash'lerle uyuşuyor mu, durum içindeki çıktılar artifact'larla
+  tutarlı mı, **imzalı insan kararları** şimdiki güven deposuna (iptaller dahil) ve tam kanıta karşı hâlâ doğrulanıyor mu,
+  telemetri (`artifact.created`, `human.decision`) durumla uyuşuyor mu. Uyuşmazlık **ERROR** (çıkış kodu 1); eksik dosya/telemetri
+  uyarıdır. Yani artifact'ı elle değiştirmek, kararı çevirmek ya da workflow'u sonradan düzenlemek yakalanır.
+- **`fh run lineage <runId>`** run'ın dijital izini verir: her düğüm (tür, durum, hangi sağlayıcı/model, artifact hash'i,
+  kim onayladı/reddetti, hangi düğümden sonra), varsa commit (dal + revizyon) ve bütçe özeti. `--json` makine okunur çıktıdır.
+- Sınır: tam "yeniden oynatma" (replay) henüz yok; `verify` kaydın **tutarlılığını** kanıtlar, aynı çıktının yeniden üretilebileceğini
+  değil (model çıktıları belirlenimli değildir).
 
 ## Sınırlı iyileştirme döngüsü (`LOOP`)
 

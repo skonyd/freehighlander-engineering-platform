@@ -45,6 +45,8 @@ const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run check <workflow> [--repo <path>] [--commands <file>] [--allow-remote-egress] [--offline] [--json]
        fh run export-patch <runId> [--out <file>]
        fh run cleanup <runId> [--force]
+       fh run verify <runId>      (offline integrity audit of a run)
+       fh run lineage <runId> [--json]
 
 options:
   --provider mock|openai-compatible   default: mock (offline, deterministic)
@@ -64,6 +66,7 @@ export function parseFhRunArgs(argv) {
   if (argv[0] === 'check') return parseCheckArgs(argv);
   if (argv[0] === 'export-patch') return parseExportArgs(argv);
   if (argv[0] === 'cleanup') return parseCleanupArgs(argv);
+  if (argv[0] === 'verify' || argv[0] === 'lineage') return parseAuditArgs(argv);
   if (argv[0] === 'decide' || argv[0] === 'resume') return parseSubcommand(argv);
   const options = { provider: 'mock', json: false };
   const positional = [];
@@ -116,6 +119,17 @@ function parseCheckArgs(argv) {
   }
   if (positional.length !== 1) throw new Error(`workflow file is required\n${USAGE}`);
   return { ...parsed, file: positional[0] };
+}
+
+function parseAuditArgs(argv) {
+  const [command, runId, ...rest] = argv;
+  if (!runId || runId.startsWith('--')) throw new Error(`run id is required\n${USAGE}`);
+  const parsed = { command, runId, json: false };
+  for (const arg of rest) {
+    if (arg === '--json' && command === 'lineage') parsed.json = true;
+    else throw new Error(`unknown option ${arg}\n${USAGE}`);
+  }
+  return parsed;
 }
 
 function parseCleanupArgs(argv) {

@@ -181,7 +181,7 @@ Canonical critical capability state remains `DENY` with no requested or active c
 ## Current priorities (2026-12)
 
 1. **Hedef 1** — multi-model software development pilot (`fh run` + structured verdicts, budgets, side-effect nodes through control-plane gates, approval integrity). ≈ 90 %.
-2. **Hedef 2** — shared context + agent debate. ≈ 62 %; starts after Hedef 1.
+2. **Hedef 2** — shared context + agent debate. ≈ 73 %; starts after Hedef 1.
 3. FH-KUIKA last, optional. Details and work breakdown: `docs/ROADMAP.md` ("Güncel öncelikler").
 
 ## Next action

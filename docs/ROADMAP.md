@@ -34,9 +34,9 @@ Ajanlar farklı modellerle çalışırken ortak bağlamı kullanır, kendi arala
 | 2.2 | Ortak bağlam / bellek: insan imzalı proje belleği (modeller okur, yazamaz), etiket/bütçe seçimi, hash'li izlenebilirlik, iptal/silme | 25 | Bitti. Anlamsal arama ve run'lardan önerilen girdilerin insan onayıyla alınması sonraya | %85 |
 | 2.3 | `LOOP` düğümü (bütçeye bağlı, sınırlı yineleme): üret → doğrula → incele → geri bildirimle düzelt | 10 | Bitti (1-5 tur, kayıtlı komut doğrulaması, bağımsız inceleyici, insana yükseltme) | %85 |
 | 2.4 | Model quorum / uzlaşı politikası (ADR-0022) entegrasyonu | 15 | Debate stratejileri (majority/adjudicator) bağlı; ADR-0022 quorum politikası tam entegrasyon sonraya | %35 |
-| 2.5 | Lineage/replay: karar → kanıt → kod → test zinciri sorgulanabilir | 20 | Kütüphane var | %5 |
+| 2.5 | Lineage/replay: karar → kanıt → kod → test zinciri sorgulanabilir | 20 | `fh run lineage` (dijital iz) ve `fh run verify` (çevrimdışı bütünlük denetimi) bitti. Çok-run'lı proje grafiği ve tam replay sonraya | %60 |
 
-**Hedef 2 toplam: ≈ %62** — ağırlıklı ortalama (0,85×30 + 0,85×25 + 0,85×10 + 0,35×15 + 0,05×20 = 61,5 / 100). Hedef 1.3 ve 1.4 (yapılandırılmış çıktı, bütçe) Hedef 2'nin ön koşuludur.
+**Hedef 2 toplam: ≈ %73** — ağırlıklı ortalama (0,85×30 + 0,85×25 + 0,85×10 + 0,35×15 + 0,60×20 = 72,5 / 100). Hedef 1.3 ve 1.4 (yapılandırılmış çıktı, bütçe) Hedef 2'nin ön koşuludur.
 
 ### Sona bırakılanlar
 
