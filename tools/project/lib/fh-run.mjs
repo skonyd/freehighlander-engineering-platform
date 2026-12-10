@@ -217,7 +217,7 @@ export async function executeFhRun({ parsed, root, env = process.env, now, signa
   }
 
   const providers = buildNamedProviders(spec.providers, env);
-  const workspace = await workspaceFor({ spec, parsed, root });
+  const workspace = await workspaceFor({ spec, parsed, root, env });
   const circuitStore = await openFileCircuitStore(circuitsFile(root));
 
   const eventsFile = path.join(runtimeDir, 'events.jsonl');
@@ -387,7 +387,7 @@ export async function executeFhResume({ parsed, root, env = process.env, signal 
   const state = await readRunState(runsDirectory(root), parsed.runId);
   const { spec, dataPolicy } = await loadContext(root, state);
   const providers = buildNamedProviders(spec.providers, env);
-  const workspace = await workspaceFor({ spec, parsed, root });
+  const workspace = await workspaceFor({ spec, parsed, root, env });
   const runtimeDir = path.join(root, '.freehighlander', 'runtime');
 
   let provider = new MockProviderAdapter();
@@ -423,12 +423,12 @@ export async function executeFhResume({ parsed, root, env = process.env, signal 
   return { result, databasePath, eventsFile };
 }
 
-async function workspaceFor({ spec, parsed, root }) {
+async function workspaceFor({ spec, parsed, root, env }) {
   if (Object.keys(spec.commands).length === 0) return undefined;
   const registry = await loadCommandRegistry(
     path.resolve(root, parsed.commands ?? path.join('.freehighlander', 'commands.yaml')),
   );
-  return createLocalWorkspacePort({ root, repoPath: parsed.repo ?? '.', registry });
+  return createLocalWorkspacePort({ root, repoPath: parsed.repo ?? '.', registry, env });
 }
 
 /** Per-provider key (FH_PROVIDER_API_KEY_<ID>), falling back to the shared FH_PROVIDER_API_KEY. */

@@ -276,3 +276,205 @@ test('creating files in new nested directories works and a file in the way is re
     await cleanup(env);
   }
 });
+
+async function activateGitWrite(file) {
+  const { AuthorityCapabilityStateStore } =
+    await import('../../../packages/persistence/dist/index.js');
+  const store = new AuthorityCapabilityStateStore(file);
+  const current = store.read();
+  const write = store.write(current.generation, {
+    schemaVersion: 1,
+    requestedCapabilities: ['GIT_WRITE'],
+    activeCapabilities: ['GIT_WRITE'],
+  });
+  assert.equal(write.status, 'WRITTEN');
+}
+
+const REGISTRY_WITH_AUTHOR = `schema_version: 1
+commands:
+  check: { executable: git, args: [status, --short] }
+inherited_env: [PATH]
+git_author: { name: "Pilot Bot", email: "bot@example.com" }
+change_budget:
+  forbiddenPathPrefixes: [.git/]
+`;
+
+test('commit is denied by default and works only when GIT_WRITE is active; it never pushes or touches the checkout', async () => {
+  const env = await fixture({ registry: REGISTRY_WITH_AUTHOR });
+  try {
+    const stateFile = path.join(env.base, 'authority.json');
+    const registry = await loadCommandRegistry(
+      path.join(env.root, '.freehighlander', 'commands.yaml'),
+    );
+    const mk = () =>
+      createLocalWorkspacePort({
+        root: env.root,
+        repoPath: env.target,
+        registry,
+        env: { FREEHIGHLANDER_AUTHORITY_STATE: stateFile },
+      });
+    const port = await mk();
+    await port.ensure('run-ffff6666-aaaa');
+    await port.applyChanges([{ path: 'src/feature.txt', content: 'feature\n' }]);
+
+    await assert.rejects(
+      port.commit({ message: 'Add feature', branchPrefix: 'fh/run' }),
+      /GIT_WRITE is not permitted \(capability is not active\)/,
+    );
+
+    await activateGitWrite(stateFile);
+    const result = await port.commit({ message: 'Add feature', branchPrefix: 'fh/run' });
+    assert.equal(result.branch, 'fh/run/run-ffff');
+    assert.deepEqual(result.paths, ['src/feature.txt']);
+    assert.match(result.headRevision, /^[0-9a-f]{40}$/);
+
+    // the commit lives on a new local branch of the target repository; its checkout is untouched
+    assert.match(git(env.target, 'branch', '--list', 'fh/run/*'), /fh\/run\/run-ffff/);
+    assert.equal(git(env.target, 'rev-parse', result.branch).trim(), result.headRevision);
+    assert.equal(
+      git(env.target, 'log', '-1', '--format=%an <%ae>|%s', result.branch).trim(),
+      'Pilot Bot <bot@example.com>|Add feature',
+    );
+    assert.equal(git(env.target, 'rev-parse', '--abbrev-ref', 'HEAD').trim(), 'main');
+    assert.equal(git(env.target, 'status', '--short').trim(), '');
+    await assert.rejects(stat(path.join(env.target, 'src', 'feature.txt')), /ENOENT/);
+    assert.equal(git(env.target, 'remote').trim(), '', 'no remote is configured or pushed to');
+  } finally {
+    await cleanup(env);
+  }
+});
+
+test('commit needs git_author and a non-empty change; registry validates git_author', async () => {
+  const env = await fixture();
+  try {
+    const stateFile = path.join(env.base, 'authority.json');
+    await activateGitWrite(stateFile);
+    const noAuthor = await createLocalWorkspacePort({
+      root: env.root,
+      repoPath: env.target,
+      registry: await loadCommandRegistry(path.join(env.root, '.freehighlander', 'commands.yaml')),
+      env: { FREEHIGHLANDER_AUTHORITY_STATE: stateFile },
+    });
+    const reference = await noAuthor.ensure('run-gggg7777-bbbb');
+    await assert.rejects(
+      noAuthor.commit({ message: 'x y z', branchPrefix: 'fh/run' }),
+      /git_author is not configured/,
+    );
+
+    const withAuthor = await createLocalWorkspacePort({
+      root: env.root,
+      repoPath: env.target,
+      registry: {
+        ...(await loadCommandRegistry(path.join(env.root, '.freehighlander', 'commands.yaml'))),
+        gitAuthor: { name: 'A', email: 'a@b.c' },
+      },
+      env: { FREEHIGHLANDER_AUTHORITY_STATE: stateFile },
+    });
+    await withAuthor.ensure('run-gggg7777-bbbb', JSON.parse(JSON.stringify(reference)));
+    await assert.rejects(
+      withAuthor.commit({ message: 'x y z', branchPrefix: 'fh/run' }),
+      /nothing to commit/,
+    );
+
+    const dir = await mkdtemp(path.join(tmpdir(), 'fh-author-'));
+    try {
+      const load = async (author) => {
+        const file = path.join(dir, `r-${Math.random().toString(36).slice(2)}.yaml`);
+        await writeFile(file, `schema_version: 1\n${author}`);
+        return loadCommandRegistry(file);
+      };
+      assert.deepEqual((await load('git_author: { name: " Bot ", email: "b@x.io" }')).gitAuthor, {
+        name: 'Bot',
+        email: 'b@x.io',
+      });
+      await assert.rejects(load('git_author: { name: "", email: "b@x.io" }'), /name must be/);
+      await assert.rejects(
+        load('git_author: { name: "Bot", email: "nope" }'),
+        /email must look like/,
+      );
+      await assert.rejects(load('git_author: { name: "Bo\\nt", email: "b@x.io" }'), /name must be/);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  } finally {
+    await cleanup(env);
+  }
+});
+
+test('the commit example: denied by default after approval, committed once the capability is active', async () => {
+  const { executeFhDecide, executeFhResume } = await import('../lib/fh-run.mjs');
+  const { executeApproverInit, parseApproverArgs } = await import('../lib/fh-approver.mjs');
+  const PASS = 'correct horse battery';
+  const stateFile = (dir) => path.join(dir, 'authority.json');
+  const runFlow = async (env, capabilityActive) => {
+    const envVars = {
+      FH_APPROVER_HOME: env.home,
+      FREEHIGHLANDER_AUTHORITY_STATE: stateFile(env.base),
+    };
+    if (capabilityActive) await activateGitWrite(stateFile(env.base));
+    const parsed = parseFhRunArgs([
+      path.join(repo, 'examples', 'workflows', 'code-change-commit.yaml'),
+      '--task',
+      'Add a health note',
+      '--repo',
+      env.target,
+    ]);
+    const first = await executeFhRun({ parsed, root: env.root, env: envVars });
+    const runId = first.result.runId;
+    await executeFhDecide({
+      parsed: parseFhRunArgs(['decide', runId, '--node', 'approve', '--approve', '--by', 'tester']),
+      root: env.root,
+      env: envVars,
+      readPassphrase: async () => PASS,
+    });
+    return (
+      await executeFhResume({
+        parsed: parseFhRunArgs(['resume', runId]),
+        root: env.root,
+        env: envVars,
+      })
+    ).result;
+  };
+  const prepare = async () => {
+    const env = await fixture({ registry: REGISTRY_WITH_AUTHOR });
+    env.home = path.join(env.base, 'approvers');
+    const queue = [PASS, PASS];
+    await executeApproverInit({
+      parsed: parseApproverArgs(['init', '--id', 'tester']),
+      root: env.root,
+      env: { FH_APPROVER_HOME: env.home },
+      readPassphrase: async () => queue.shift(),
+    });
+    return env;
+  };
+
+  const denied = await prepare();
+  try {
+    const result = await runFlow(denied, false);
+    assert.equal(result.status, 'FAILED');
+    assert.match(
+      result.nodes.find((n) => n.nodeId === 'commit').detail,
+      /GIT_WRITE is not permitted/,
+    );
+    assert.equal(
+      git(denied.target, 'branch', '--list', 'fh/run/*').trim(),
+      '',
+      'no branch without the capability',
+    );
+  } finally {
+    await cleanup(denied);
+  }
+
+  const allowed = await prepare();
+  try {
+    const result = await runFlow(allowed, true);
+    assert.equal(result.status, 'COMPLETED');
+    assert.match(
+      result.nodes.find((n) => n.nodeId === 'commit').detail,
+      /committed 1 file\(s\) on branch fh\/run\//,
+    );
+    assert.match(git(allowed.target, 'branch', '--list', 'fh/run/*'), /fh\/run\//);
+  } finally {
+    await cleanup(allowed);
+  }
+});

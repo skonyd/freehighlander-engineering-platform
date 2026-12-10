@@ -1,7 +1,7 @@
 # Workspace side effects (COMMAND nodes)
 
-**Status:** IMPLEMENTED for `fh run` COMMAND nodes (roadmap 1.5a): isolated edits, registered commands, diff evidence.
-Not implemented yet: commit/push (needs the GIT_WRITE capability gate), OS-level sandboxing.
+**Status:** IMPLEMENTED for `fh run` COMMAND nodes (roadmap 1.5): isolated edits, registered commands, diff evidence and a
+capability-gated local commit. Not implemented: push (never), OS-level sandboxing.
 
 ## Flow
 
@@ -23,7 +23,7 @@ MODEL (output: changes)  --validated data-->  COMMAND apply-changes  --> isolate
 | Links | Parent directories are created one segment at a time; a symlink or file anywhere on the path is refused, so links committed in the target repo cannot redirect writes outside the worktree. |
 | Evidence | Failed commands keep a redacted, bounded output tail; the diff, its hash and the manifest are stored as artifacts and feed the reviewer and the human approval request. |
 | Ordering | COMMAND nodes are rejected inside a PARALLEL scope (workspace effects are sequential). The budget's wall clock also bounds command timeouts. |
-| No commit | Nothing is committed, pushed or merged by these nodes. Review with `git -C <worktree> diff HEAD` and apply manually, or wait for the gated commit step. |
+| Gated commit | The optional `commit` action writes a **local branch** (`<prefix>/<run>`) in the target repository's object store. It needs (1) a HUMAN approval node and a `diff` node earlier in the workflow (checked at load time), (2) the operator's **`GIT_WRITE` capability ACTIVE** in the durable authority state (default DENY; enabled through the authority UI with exact human approval and SYSTEM_POLICY), (3) the worktree HEAD unchanged since creation, (4) `git_author` in the operator registry. Hooks are disabled, only the diffed paths are staged, and the commit message comes from the workflow, never from model output. Nothing is ever pushed or merged. |
 
 ## Honest limits
 
@@ -37,5 +37,5 @@ MODEL (output: changes)  --validated data-->  COMMAND apply-changes  --> isolate
 
 ## Next
 
-GIT_WRITE-gated commit node (capability + exact approval), OS-level isolation (container/namespace), exact
-exit codes, workspace cleanup command.
+OS-level isolation (container/namespace), exact exit codes, binding the capability approval to the run's exact
+revision/scope (today the gate checks activity + unchanged HEAD), push/PR creation as separate gated capabilities.

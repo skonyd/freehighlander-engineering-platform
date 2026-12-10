@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, readFile, realpath } from 'node:fs/promises';
 import path from 'node:path';
@@ -8,7 +8,9 @@ import { parse as parseYaml } from 'yaml';
 
 import {
   ActivityRunner,
+  AuthorityCapabilityExecutionGate,
   LocalGitWorktreeBackend,
+  createGatedLocalGitWriteExecutor,
   createExecutionWorkspaceDescriptor,
   createLocalCommandActivityExecutor,
   evaluateChangeBudget,
@@ -18,6 +20,7 @@ import {
   parseSandboxPolicyYaml,
   redactSensitive,
 } from '../../../packages/governance/dist/index.js';
+import { AuthorityCapabilityStateStore } from '../../../packages/persistence/dist/index.js';
 import { MAX_CHANGE_FILE_BYTES } from '../../../packages/runner/dist/index.js';
 
 const execFileAsync = promisify(execFile);
@@ -98,7 +101,23 @@ export async function loadCommandRegistry(file) {
       throw new Error(`change_budget.${key} must be an array of strings`);
     }
   }
-  return { commands, inheritedEnvironmentKeys, changeBudget };
+  let gitAuthor;
+  if (raw.git_author !== undefined) {
+    const { name, email } = raw.git_author ?? {};
+    if (
+      typeof name !== 'string' ||
+      !name.trim() ||
+      name.length > 128 ||
+      /[\u0000-\u001f]/.test(name)
+    ) {
+      throw new Error('git_author.name must be a short single-line string');
+    }
+    if (typeof email !== 'string' || !/^[^\s@]+@[^\s@]+$/.test(email) || email.length > 200) {
+      throw new Error('git_author.email must look like an email address');
+    }
+    gitAuthor = { name: name.trim(), email };
+  }
+  return { commands, inheritedEnvironmentKeys, changeBudget, ...(gitAuthor ? { gitAuthor } : {}) };
 }
 
 async function git(cwd, args, maxBuffer = MAX_DIFF_BYTES) {
@@ -143,7 +162,7 @@ const isGenerated = (file) =>
  * sandbox policy and executed through registered, shell-less commands; the main checkout is never
  * modified (changes live in a detached worktree under .freehighlander/runtime/workspaces).
  */
-export async function createLocalWorkspacePort({ root, repoPath, registry }) {
+export async function createLocalWorkspacePort({ root, repoPath, registry, env = process.env }) {
   const sandboxPolicy = parseSandboxPolicyYaml(
     await readFile(path.join(root, '.freehighlander', 'sandbox-policy.yaml'), 'utf8'),
   );
@@ -286,6 +305,86 @@ export async function createLocalWorkspacePort({ root, repoPath, registry }) {
         timedOut: result.failureKind === 'COMMAND_TIMEOUT',
         durationMs: Date.now() - started,
         outputTail: String(redactSensitive(tail.slice(-OUTPUT_TAIL_CHARS))),
+      };
+    },
+
+    /**
+     * Commits the workspace change on a new local branch. Requires the operator's GIT_WRITE capability to
+     * be ACTIVE in the durable authority state (default DENY; enabled through the authority UI with exact
+     * human approval) and the worktree HEAD to be unchanged. Never pushes.
+     */
+    async commit({ message, branchPrefix }) {
+      const current = requireHandle();
+      if (!registry.gitAuthor) {
+        throw new Error('git_author is not configured in the command registry');
+      }
+      const stateFile =
+        env.FREEHIGHLANDER_AUTHORITY_STATE ??
+        path.join(root, '.freehighlander', 'runtime', 'authority-capabilities.json');
+      const gate = new AuthorityCapabilityExecutionGate({
+        stateStore: new AuthorityCapabilityStateStore(stateFile),
+        expectedRevision: current.descriptor.exactRevision,
+        observeRevision: () =>
+          execFileSync('git', ['rev-parse', '--verify', 'HEAD^{commit}'], {
+            cwd: current.workspacePath,
+            encoding: 'utf8',
+          }).trim(),
+      });
+      const decision = gate.check('GIT_WRITE');
+      if (!decision.allowed) {
+        throw new Error(
+          `GIT_WRITE is not permitted (${decision.reasons.join(', ')}); enable it in the operator authority UI (npm run authority:start)`,
+        );
+      }
+
+      await git(current.workspacePath, ['add', '-A', '-N']);
+      const paths = (await git(current.workspacePath, ['diff', '--name-only', 'HEAD']))
+        .split('\n')
+        .filter(Boolean);
+      if (paths.length === 0) throw new Error('nothing to commit');
+      const branch = `${branchPrefix}/${current.descriptor.runId.slice(0, 8)}`;
+
+      const base = createGatedLocalGitWriteExecutor(gate, current, {
+        authorName: registry.gitAuthor.name,
+        authorEmail: registry.gitAuthor.email,
+      });
+      let captured = '';
+      const runner = new ActivityRunner(authorizer, {
+        GIT: {
+          id: base.id,
+          async execute(request) {
+            const outcome = await base.execute(request);
+            captured = outcome.output;
+            return outcome;
+          },
+        },
+      });
+      sequence += 1;
+      const result = await runner.run({
+        schemaVersion: 1,
+        activityId: `${current.descriptor.runId}-git-${sequence}`,
+        runId: current.descriptor.runId,
+        workspaceHash: current.descriptor.workspaceHash,
+        kind: 'GIT',
+        input: JSON.stringify({
+          schemaVersion: 1,
+          operation: 'COMMIT_CHANGESET',
+          branch,
+          message,
+          paths,
+        }),
+        timeoutMs: 120_000,
+        attempt: 1,
+        executionMode: 'LIVE',
+      });
+      if (result.status !== 'SUCCEEDED') {
+        throw new Error(`commit failed: ${result.failureKind ?? result.reason}`);
+      }
+      const committed = JSON.parse(captured);
+      return {
+        branch: committed.branch,
+        headRevision: committed.headRevision,
+        paths: committed.paths,
       };
     },
 

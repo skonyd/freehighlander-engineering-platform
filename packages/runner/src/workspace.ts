@@ -36,6 +36,12 @@ export interface WorkspaceDiff {
   readonly budgetViolations: readonly string[];
 }
 
+export interface CommitResult {
+  readonly branch: string;
+  readonly headRevision: string;
+  readonly paths: readonly string[];
+}
+
 export interface WorkspacePort {
   /** Creates (or re-attaches) the isolated workspace; returns an opaque, JSON-serializable reference. */
   ensure(runId: string, previous?: unknown): Promise<unknown>;
@@ -44,12 +50,18 @@ export interface WorkspacePort {
   /** Runs an operator-registered command (no shell, fixed args, allowlisted environment). */
   runCommand(commandId: string, timeoutMs: number): Promise<CommandResult>;
   diff(): Promise<WorkspaceDiff>;
+  /**
+   * Commits the workspace change on a new local branch. Must be gated by the operator's GIT_WRITE
+   * capability; never pushes. Optional: ports without a gate simply do not offer it.
+   */
+  commit?(input: { message: string; branchPrefix: string }): Promise<CommitResult>;
 }
 
 export type CommandAction =
   | { readonly action: 'apply-changes'; readonly from: string }
   | { readonly action: 'run'; readonly id: string; readonly timeoutMs: number }
-  | { readonly action: 'diff' };
+  | { readonly action: 'diff' }
+  | { readonly action: 'commit'; readonly message: string; readonly branchPrefix: string };
 
 export const DEFAULT_COMMAND_TIMEOUT_MS = 600_000;
 

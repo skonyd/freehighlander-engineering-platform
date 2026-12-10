@@ -145,7 +145,14 @@ nodes:
   `--commands <dosya>` ile değiştirilebilir. Worktree yolu çıktı özetindedir; incelemek için
   `git -C <worktree> diff HEAD`.
 - **Devam (resume):** worktree referansı `state.json` içinde saklanır; `resume` aynı worktree'ye yeniden bağlanır.
-- **Commit/push yok** (bu aşamada); `COMMAND` düğümleri `PARALLEL` kapsamında kullanılamaz.
+- **Commit (isteğe bağlı, kapılı):** `{ action: commit, message: "...", branchPrefix: fh/run }` yalnızca bir `HUMAN`
+  onay düğümü ve bir `diff` düğümünden **sonra** tanımlanabilir (yükleme anında denetlenir) ve çalışması için
+  operatörün **`GIT_WRITE` yetkisi aktif** olmalıdır (varsayılan DENY; `npm run authority:start` arayüzünden
+  tam insan onayıyla açılır; durum `.freehighlander/runtime/authority-capabilities.json`). Yetki kapalıysa düğüm
+  başarısız olur ve hiçbir şey yazılmaz. Commit hedef repoda **yerel bir dala** (`<prefix>/<run>`) yazılır, hook'lar
+  kapalıdır, yalnızca diff'teki yollar stage edilir, mesaj workflow'dandır (model çıktısından değil),
+  yazar kimliği `commands.yaml` içindeki `git_author`'dandır. **Push yoktur.** Demo: `code-change-commit.yaml`.
+- `COMMAND` düğümleri `PARALLEL` kapsamında kullanılamaz.
 - Güvenlik modeli ve sınırlar (komutlar sizin yetkinizle çalışır, OS düzeyinde izolasyon yok):
   [WORKSPACE-EFFECTS](../security/WORKSPACE-EFFECTS.md). Demo: `examples/workflows/code-change-pipeline.yaml`.
 

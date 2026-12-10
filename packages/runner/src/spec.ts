@@ -271,6 +271,24 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
         `COMMAND node ${id} must not run inside a PARALLEL scope (workspace effects are sequential)`,
       );
     }
+    if (command.action === 'commit') {
+      // A commit may only follow a human decision and the diff evidence it is based on.
+      const ancestors = new Set<string>();
+      const queue = edges.filter((edge) => edge.to === id).map((edge) => edge.from);
+      while (queue.length > 0) {
+        const ancestor = queue.shift() as string;
+        if (ancestors.has(ancestor)) continue;
+        ancestors.add(ancestor);
+        queue.push(...edges.filter((edge) => edge.to === ancestor).map((edge) => edge.from));
+      }
+      const ancestorNodes = nodes.filter((node) => ancestors.has(node.id));
+      if (!ancestorNodes.some((node) => node.kind === 'HUMAN')) {
+        throw new Error(`COMMAND node ${id} (commit) must come after a HUMAN approval node`);
+      }
+      if (!ancestorNodes.some((node) => commands[node.id]?.action === 'diff')) {
+        throw new Error(`COMMAND node ${id} (commit) must come after a diff node`);
+      }
+    }
     if (command.action === 'apply-changes') {
       const source = nodes.find((node) => node.id === command.from);
       if (!source || !edges.some((edge) => edge.from === command.from && edge.to === id)) {
@@ -432,6 +450,21 @@ function parseCommand(raw: unknown, nodeId: string): CommandAction {
   const command = asRecord(raw, `nodes[${nodeId}].command`);
   const action = asString(command.action, `nodes[${nodeId}].command.action`);
   if (action === 'diff') return { action };
+  if (action === 'commit') {
+    const message = asString(command.message, `nodes[${nodeId}].command.message`).trim();
+    if (message.length < 3 || message.length > 200 || /[\u0000-\u001f]/.test(message)) {
+      throw new Error(`nodes[${nodeId}].command.message must be a single line of 3-200 characters`);
+    }
+    const branchPrefix = String(command.branchPrefix ?? 'fh/run');
+    if (
+      !/^[A-Za-z0-9][A-Za-z0-9._/-]{0,60}$/.test(branchPrefix) ||
+      branchPrefix.includes('..') ||
+      branchPrefix.endsWith('/')
+    ) {
+      throw new Error(`nodes[${nodeId}].command.branchPrefix is not a safe branch prefix`);
+    }
+    return { action, message, branchPrefix };
+  }
   if (action === 'apply-changes') {
     return { action, from: asString(command.from, `nodes[${nodeId}].command.from`) };
   }
@@ -445,7 +478,7 @@ function parseCommand(raw: unknown, nodeId: string): CommandAction {
     const timeoutMs = Number(command.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS);
     return { action, id, timeoutMs: parseTimeout(timeoutMs, `nodes[${nodeId}].command.timeoutMs`) };
   }
-  throw new Error(`nodes[${nodeId}].command.action must be apply-changes, run or diff`);
+  throw new Error(`nodes[${nodeId}].command.action must be apply-changes, run, diff or commit`);
 }
 
 function parsePricing(raw: unknown, label: string): Pricing {
