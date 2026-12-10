@@ -17,3 +17,17 @@ export {
   type RoleSpec,
   type RunnableWorkflowSpec,
 } from './spec.js';
+export {
+  buildNodeApprovalRequest,
+  evidenceHashOf,
+  recordOperatorDecision,
+  type NodeApprovalContext,
+  type PendingHuman,
+} from './approval.js';
+export {
+  readRunState,
+  runStatePath,
+  withDecision,
+  writeRunState,
+  type RunState,
+} from './state-store.js';

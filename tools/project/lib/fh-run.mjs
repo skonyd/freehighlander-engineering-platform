@@ -8,12 +8,19 @@ import { parseDataPolicyYaml } from '../../../packages/governance/dist/index.js'
 import { SqliteTelemetryStore } from '../../../packages/persistence/dist/index.js';
 import {
   MockProviderAdapter,
+  buildNodeApprovalRequest,
   parseRunnableWorkflow,
+  readRunState,
+  recordOperatorDecision,
   runWorkflow,
+  withDecision,
+  writeRunState,
 } from '../../../packages/runner/dist/index.js';
 import { JsonlFileEventSink } from '../../../packages/telemetry/dist/index.js';
 
 const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
+       fh run decide <runId> --node <id> [--approve|--deny --by <name>]
+       fh run resume <runId>
 
 options:
   --provider mock|openai-compatible   default: mock (offline, deterministic)
@@ -27,6 +34,7 @@ env:
   FH_PROVIDER_API_KEY_<PROVIDER_ID>   per-provider key for providers declared in the workflow file`;
 
 export function parseFhRunArgs(argv) {
+  if (argv[0] === 'decide' || argv[0] === 'resume') return parseSubcommand(argv);
   const options = { provider: 'mock', json: false };
   const positional = [];
   for (let index = 0; index < argv.length; index += 1) {
@@ -54,6 +62,34 @@ export function parseFhRunArgs(argv) {
     throw new Error('--base-url is required for the openai-compatible provider');
   }
   return { ...options, file: positional[0] };
+}
+
+function parseSubcommand(argv) {
+  const [command, runId, ...rest] = argv;
+  if (!runId || runId.startsWith('--')) throw new Error(`run id is required\n${USAGE}`);
+  const parsed = { command, runId, provider: 'mock', json: false };
+  for (let index = 0; index < rest.length; index += 1) {
+    const arg = rest[index];
+    if (arg === '--approve' || arg === '--deny') {
+      if (parsed.decision) throw new Error('choose either --approve or --deny');
+      parsed.decision = arg === '--approve' ? 'APPROVE' : 'DENY';
+    } else if (arg === '--json') {
+      parsed.json = true;
+    } else if (arg === '--allow-remote-egress') {
+      parsed.allowRemoteEgress = true;
+    } else if (['--node', '--by', '--provider', '--base-url', '--db'].includes(arg)) {
+      const value = rest[(index += 1)];
+      if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
+      parsed[arg.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
+    } else {
+      throw new Error(`unknown option ${arg}\n${USAGE}`);
+    }
+  }
+  if (command === 'decide' && !parsed.node) throw new Error('--node is required for decide');
+  if (command === 'resume' && parsed.provider === 'openai-compatible' && !parsed.baseUrl) {
+    throw new Error('--base-url is required for the openai-compatible provider');
+  }
+  return parsed;
 }
 
 export function isLocalEndpoint(baseUrl) {
@@ -102,6 +138,17 @@ export async function executeFhRun({ parsed, root, env = process.env, now }) {
     ...(now ? { now } : {}),
   });
 
+  await writeRunState(runsDirectory(root), {
+    ...result.state,
+    workflowFile: path.resolve(root, parsed.file),
+  });
+  const databasePath = indexRun({ parsed, runtimeDir, eventsFile, env });
+  return { result, databasePath, eventsFile };
+}
+
+const runsDirectory = (root) => path.join(root, '.freehighlander', 'runtime', 'runs');
+
+function indexRun({ parsed, runtimeDir, eventsFile, env }) {
   const databasePath =
     parsed.db ?? env.FREEHIGHLANDER_DB ?? path.join(runtimeDir, 'freehighlander.sqlite');
   const store = new SqliteTelemetryStore(databasePath);
@@ -110,6 +157,109 @@ export async function executeFhRun({ parsed, root, env = process.env, now }) {
   } finally {
     store.close();
   }
+  return databasePath;
+}
+
+async function loadContext(root, state) {
+  if (!state.workflowFile) throw new Error('run state has no workflow file recorded');
+  const spec = await loadWorkflowFile(state.workflowFile);
+  const dataPolicy = parseDataPolicyYaml(
+    await readFile(path.join(root, '.freehighlander', 'data-policy.yaml'), 'utf8'),
+  );
+  return { spec, dataPolicy };
+}
+
+function approvalRequestFor(spec, state, nodeId) {
+  const upstream = spec.workflow.definition.edges
+    .filter((edge) => edge.to === nodeId)
+    .flatMap((edge) =>
+      state.outputs[edge.from] === undefined
+        ? []
+        : [{ id: edge.from, text: state.outputs[edge.from] }],
+    );
+  return {
+    upstream,
+    request: buildNodeApprovalRequest({
+      runId: state.runId,
+      workflowHash: state.workflowHash,
+      bindingPlanHashes: state.bindingPlanHashes,
+      riskTier: spec.riskTier,
+      nodeId,
+      upstream,
+    }),
+  };
+}
+
+/** Review (no decision flag) or record an operator decision for a halted HUMAN node. */
+export async function executeFhDecide({ parsed, root }) {
+  const state = await readRunState(runsDirectory(root), parsed.runId);
+  const { spec } = await loadContext(root, state);
+  const pending = state.pendingHuman[parsed.node];
+  if (!pending || state.states[parsed.node] !== 'HUMAN_REQUIRED') {
+    throw new Error(`node ${parsed.node} is not awaiting a human decision`);
+  }
+  const { request, upstream } = approvalRequestFor(spec, state, parsed.node);
+  if (request.requestHash !== pending.requestHash) {
+    throw new Error('approval request no longer matches the run state (stale evidence)');
+  }
+  if (!parsed.decision) return { recorded: false, request, upstream, state };
+  if (!parsed.by) throw new Error('--by <approver name> is required to record a decision');
+
+  const decision = recordOperatorDecision(request, parsed.by, parsed.decision);
+  await writeRunState(runsDirectory(root), withDecision(state, parsed.node, decision));
+  return { recorded: true, request, upstream, decision, state };
+}
+
+export function formatDecideSummary(outcome, parsed) {
+  if (outcome.recorded) {
+    return [
+      `recorded ${outcome.decision.decision} for node ${parsed.node} by ${outcome.decision.approverId}`,
+      `decisionHash=${outcome.decision.decisionHash}`,
+      `continue: npm run fh -- run resume ${parsed.runId}`,
+    ].join('\n');
+  }
+  return [
+    `node ${parsed.node} of run ${parsed.runId} awaits a human decision`,
+    `risk=${outcome.request.riskTier}  requestHash=${outcome.request.requestHash.slice(0, 16)}  evidenceHash=${outcome.request.evidenceHash.slice(0, 16)}`,
+    '--- reviewed output ---',
+    ...outcome.upstream.map((entry) => `[${entry.id}]\n${entry.text}`),
+    '--- end ---',
+    `decide: npm run fh -- run decide ${parsed.runId} --node ${parsed.node} --approve|--deny --by <your name>`,
+  ].join('\n');
+}
+
+export async function executeFhResume({ parsed, root, env = process.env }) {
+  const state = await readRunState(runsDirectory(root), parsed.runId);
+  const { spec, dataPolicy } = await loadContext(root, state);
+  const providers = buildNamedProviders(spec.providers, env);
+  const runtimeDir = path.join(root, '.freehighlander', 'runtime');
+
+  let provider = new MockProviderAdapter();
+  let remote = false;
+  if (parsed.provider === 'openai-compatible') {
+    remote = !isLocalEndpoint(parsed.baseUrl);
+    provider = new OpenAiCompatibleProviderAdapter('openai-compatible', {
+      baseUrl: parsed.baseUrl,
+      modelLocality: remote ? 'REMOTE' : 'LOCAL',
+      ...(env.FH_PROVIDER_API_KEY ? { apiKey: env.FH_PROVIDER_API_KEY } : {}),
+    });
+  }
+
+  const eventsFile = path.join(runtimeDir, 'events.jsonl');
+  const result = await runWorkflow({
+    spec,
+    task: state.task,
+    provider,
+    providers,
+    sink: new JsonlFileEventSink(eventsFile),
+    dataPolicy,
+    remote,
+    policyApproved: parsed.allowRemoteEgress === true,
+    artifactDir: path.join(runtimeDir, 'artifacts'),
+    resume: state,
+  });
+  await writeRunState(runsDirectory(root), { ...result.state, workflowFile: state.workflowFile });
+  const databasePath = indexRun({ parsed, runtimeDir, eventsFile, env });
   return { result, databasePath, eventsFile };
 }
 
@@ -144,6 +294,9 @@ export function formatRunSummary({ result, databasePath }) {
     const note = node.detail ? `  (${node.detail})` : '';
     const artifact = node.artifactPath ? `  -> ${node.artifactPath}` : '';
     lines.push(`  ${node.state.padEnd(14)} ${node.nodeId}${note}${artifact}`);
+  }
+  for (const node of result.nodes.filter((entry) => entry.state === 'HUMAN_REQUIRED')) {
+    lines.push(`review:  npm run fh -- run decide ${result.runId} --node ${node.nodeId}`);
   }
   lines.push(`inspect: npm run inspect:run -- --run ${result.runId} --db ${databasePath}`);
   lines.push('dashboard: npm run dashboard:start');

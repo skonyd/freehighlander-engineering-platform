@@ -2,7 +2,12 @@ import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
-import { prepareProviderEgress, type DataPolicy } from '@freehighlander/governance';
+import {
+  prepareProviderEgress,
+  verifyHumanDecisionBinding,
+  type DataPolicy,
+  type HumanDecision,
+} from '@freehighlander/governance';
 import type { FailureClass } from '@freehighlander/telemetry';
 import {
   BindingRegistry,
@@ -21,6 +26,8 @@ import {
 } from '@freehighlander/orchestration';
 import { TelemetryEmitter, newRunId, type EventSink } from '@freehighlander/telemetry';
 
+import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
+import type { RunState } from './state-store.js';
 import { evaluateGate, type RunnableWorkflowSpec } from './spec.js';
 
 export interface NamedProvider {
@@ -54,6 +61,8 @@ export interface RunWorkflowOptions {
   /** When set, node outputs are written to <artifactDir>/<runId>/<nodeId>.md */
   readonly artifactDir?: string;
   readonly runId?: string;
+  /** Continue a run that halted at a HUMAN node; recorded decisions are verified, then applied. */
+  readonly resume?: RunState;
   readonly timeoutMs?: number;
   readonly now?: () => Date;
 }
@@ -71,6 +80,8 @@ export interface RunResult {
   readonly status: RunStatus;
   readonly workflowHash: string;
   readonly nodes: readonly NodeOutcome[];
+  /** Serializable state; persist it to be able to resume after a HUMAN halt. */
+  readonly state: RunState;
 }
 
 const sha256 = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
@@ -83,7 +94,12 @@ const sha256 = (value: string): string => createHash('sha256').update(value, 'ut
 export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResult> {
   const { spec, provider } = options;
   const { workflow } = spec;
-  const runId = options.runId ?? newRunId();
+  const resume = options.resume;
+  if (resume && resume.workflowHash !== workflow.workflowHash) {
+    throw new Error('workflow changed since the run was halted; resume refused');
+  }
+  const runId = resume?.runId ?? options.runId ?? newRunId();
+  const task = resume?.task ?? options.task;
   const emitter = new TelemetryEmitter(
     {
       runId,
@@ -146,21 +162,85 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     );
   }
 
-  const outputs = new Map<string, string>();
-  const details = new Map<string, string>();
-  const artifacts = new Map<string, { hash: string; path?: string }>();
-  let states = createInitialNodeStates(workflow);
+  const outputs = new Map<string, string>(Object.entries(resume?.outputs ?? {}));
+  const details = new Map<string, string>(Object.entries(resume?.details ?? {}));
+  const artifacts = new Map<string, { hash: string; path?: string }>(
+    Object.entries(resume?.artifacts ?? {}),
+  );
+  const pendingHuman = new Map<string, PendingHuman>(Object.entries(resume?.pendingHuman ?? {}));
+  const decisions: Record<string, HumanDecision> = { ...(resume?.decisions ?? {}) };
+  const bindingPlanHashes = Object.fromEntries(
+    [...bindingPlans].map(([role, plan]) => [role, plan.hash]),
+  );
+  let states: Readonly<Record<string, WorkflowNodeState>> = resume
+    ? (resume.states as Record<string, WorkflowNodeState>)
+    : createInitialNodeStates(workflow);
   const set = (nodeId: string, next: WorkflowNodeState): void => {
     states = transitionNodeState(states, nodeId, next);
   };
   const predecessors = (nodeId: string): string[] =>
     workflow.definition.edges.filter((edge) => edge.to === nodeId).map((edge) => edge.from);
 
-  await emitter.emit('run.started', {
-    taskHash: sha256(options.task),
-    provider: provider.id,
-    bindingPlans: Object.fromEntries([...bindingPlans].map(([role, plan]) => [role, plan.hash])),
-  });
+  const approvalFor = (nodeId: string) =>
+    buildNodeApprovalRequest({
+      runId,
+      workflowHash: workflow.workflowHash,
+      bindingPlanHashes,
+      riskTier: spec.riskTier,
+      nodeId,
+      upstream: predecessors(nodeId).flatMap((id) =>
+        outputs.has(id) ? [{ id, text: outputs.get(id) as string }] : [],
+      ),
+    });
+
+  if (!resume) {
+    await emitter.emit('run.started', {
+      taskHash: sha256(task),
+      provider: provider.id,
+      bindingPlans: bindingPlanHashes,
+    });
+  }
+
+  // Apply operator decisions recorded while the run was halted. A decision only counts if it is
+  // bound to the exact request (workflow, bindings, risk tier, reviewed outputs) it was made for.
+  for (const [nodeId, pending] of [...pendingHuman]) {
+    const decision = decisions[nodeId];
+    if (!decision || states[nodeId] !== 'HUMAN_REQUIRED') continue;
+    const request = approvalFor(nodeId);
+    if (
+      request.requestHash !== pending.requestHash ||
+      !verifyHumanDecisionBinding(request, decision)
+    ) {
+      details.set(nodeId, 'human decision rejected: stale evidence or invalid binding');
+      continue;
+    }
+    pendingHuman.delete(nodeId);
+    await emitter.emit(
+      'human.decision',
+      {
+        nodeId,
+        decision: decision.decision,
+        approverId: decision.approverId,
+        decisionHash: decision.decisionHash,
+        requestHash: decision.requestHash,
+      },
+      { node: { id: nodeId, type: 'HUMAN' } },
+    );
+    if (decision.decision === 'APPROVE') {
+      set(nodeId, 'PASSED');
+      outputs.set(
+        nodeId,
+        predecessors(nodeId)
+          .flatMap((id) => (outputs.has(id) ? [outputs.get(id) as string] : []))
+          .join('\n'),
+      );
+      details.set(nodeId, `approved by ${decision.approverId}`);
+    } else {
+      set(nodeId, 'FAILED');
+      details.set(nodeId, `denied by ${decision.approverId}`);
+    }
+    states = propagateWorkflowStates(workflow, states);
+  }
 
   for (;;) {
     const ready = workflow.definition.nodes
@@ -177,7 +257,16 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     if (node.kind === 'HUMAN') {
       set(node.id, 'HUMAN_REQUIRED');
       details.set(node.id, 'awaiting human decision');
-      await emitter.emit('human.required', { nodeId: node.id }, nodeMeta);
+      const request = approvalFor(node.id);
+      pendingHuman.set(node.id, {
+        requestHash: request.requestHash,
+        evidenceHash: evidenceHashOf(upstream),
+      });
+      await emitter.emit(
+        'human.required',
+        { nodeId: node.id, requestHash: request.requestHash, evidenceHash: request.evidenceHash },
+        nodeMeta,
+      );
       states = propagateWorkflowStates(workflow, states);
       continue;
     }
@@ -216,7 +305,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       const input = [
         role.instructions,
         ...upstream.map((entry) => `--- ${entry.id} ---\n${entry.text}`),
-        `Task: ${options.task}`,
+        `Task: ${task}`,
       ].join('\n\n');
 
       const attempts: Attempt[] = role.bindings
@@ -383,9 +472,24 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     { execution: { status, result: status === 'COMPLETED' ? 'PASS' : status } },
   );
 
+  const state: RunState = {
+    schemaVersion: 1,
+    runId,
+    workflowHash: workflow.workflowHash,
+    task,
+    states: { ...states },
+    outputs: Object.fromEntries(outputs),
+    details: Object.fromEntries(details),
+    artifacts: Object.fromEntries(artifacts),
+    bindingPlanHashes,
+    pendingHuman: Object.fromEntries(pendingHuman),
+    decisions,
+  };
+
   return {
     runId,
     status,
+    state,
     workflowHash: workflow.workflowHash,
     nodes: workflow.definition.nodes.map((node) => ({
       nodeId: node.id,
