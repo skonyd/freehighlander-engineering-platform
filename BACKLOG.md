@@ -156,3 +156,4 @@ Uçtan uca pilot koştu (Claude Code planlar/inceler, Codex yazar, gerçek testl
 FH-KUIKA bu iki hedeften sonra, opsiyonel olarak ele alınır.
 - Faz B tamam (worktree-read), Faz C CLI tarafı tamam (`fh repo-access set/show/log`, imzalı + zincirli audit). Kalan: web arayüzünde ayar ekranı (`fh-repo-access.mjs` fonksiyonlarını çağırmalı), `worktree-write`.
 - `repoContext`/`memory` ayarları artık `contextHash` ile run state'e bağlı; resume sırasında değişirse reddedilir (workflow hash'ine dahil edilmesi orchestration motorunu değiştireceği için ayrı bırakıldı).
+- `--retry` yerine `fh run reassign <runId> --role <rol> --reason ...` (`--to` verilmezse mevcut binding'lerle yeniden dener) eklendi.

@@ -138,7 +138,43 @@ test('reassign arguments are parsed and validated', () => {
   });
   assert.throws(
     () => parseFhRunArgs(['reassign', 'run-12345678', '--role', 'coder']),
-    /--to is required/,
+    /--reason is required/,
   );
   assert.throws(() => parseFhRunArgs(['reassign', 'run-12345678', '--x', '1']), /unknown option/);
+});
+
+test("reassign without --to is a plain retry on the role's current bindings", async () => {
+  const { root, file } = await sandbox();
+  try {
+    const first = await executeFhRun({
+      parsed: parseFhRunArgs([file, '--task', 'build it']),
+      root,
+    });
+    assert.equal(first.result.status, 'FAILED');
+    const out = await executeFhReassign({
+      parsed: {
+        command: 'reassign',
+        runId: first.result.runId,
+        role: 'planner',
+        reason: 'retry after the outage',
+      },
+      root,
+    });
+    assert.deepEqual(out.override.bindings, ['plan-down']);
+    assert.ok(out.reset.includes('plan'));
+    await assert.rejects(
+      executeFhReassign({
+        parsed: {
+          command: 'reassign',
+          runId: first.result.runId,
+          role: 'ghost',
+          reason: 'retry after the outage',
+        },
+        root,
+      }),
+      /no role "ghost"|no node uses role/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

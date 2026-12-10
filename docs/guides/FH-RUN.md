@@ -478,6 +478,11 @@ read-only sandbox), and grants `providers.<id>.mode: worktree-read` in `repo-acc
 - A provider without a `worktree_read_args` profile refuses the call; `fh run check` reports it before the run.
 - Not yet: write access / git for the provider (`worktree-write`), planned.
 
+### Retrying a failed role
+
+`fh run reassign <runId> --role <role> --reason "..."` without `--to` keeps the role's current bindings and only
+makes its failed nodes (and the nodes blocked behind them) runnable again; then `fh run resume <runId>`.
+
 ### Changing repository access: `fh repo-access`
 
 ```

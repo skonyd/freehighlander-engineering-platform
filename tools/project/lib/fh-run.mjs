@@ -47,7 +47,8 @@ import { JsonlFileEventSink } from '../../../packages/telemetry/dist/index.js';
 const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run decide <runId> --node <id> [--approve|--deny --by <name>]
        fh run resume <runId>
-       fh run reassign <runId> --role <role> --to <binding[,binding...]> --reason "<why, 10+ chars>"
+       fh run reassign <runId> --role <role> [--to <binding[,binding...]>] --reason "<why, 10+ chars>"
+       (without --to the role keeps its current bindings: a plain retry of its failed nodes)
        fh run circuits [--reset <providerId>|--reset-all]
        fh run usage               (consumption vs .freehighlander/project-budget.yaml)
        fh run check <workflow> [--repo <path>] [--commands <file>] [--allow-remote-egress] [--offline] [--json]
@@ -168,7 +169,7 @@ ${USAGE}`);
     if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
     parsed[arg.slice(2)] = value;
   }
-  for (const key of ['role', 'to', 'reason']) {
+  for (const key of ['role', 'reason']) {
     if (!parsed[key])
       throw new Error(`--${key} is required
 ${USAGE}`);
@@ -495,9 +496,16 @@ export async function executeFhReassign({ parsed, root, now }) {
   const dir = runsDirectory(root);
   const state = await readRunState(dir, parsed.runId);
   if (!state.workflowFile) throw new Error('run state has no workflow file recorded');
+  const retryBindings = parsed.to
+    ? undefined
+    : (await loadWorkflowFile(state.workflowFile, state.overrides)).roles[parsed.role]?.bindings;
+  if (!parsed.to && !retryBindings?.length) {
+    throw new Error(`workflow has no role "${parsed.role}" with bindings to retry`);
+  }
+  const bindings = parsed.to ? parsed.to.split(',').map((id) => id.trim()) : [...retryBindings];
   const override = createRoleOverride({
     role: parsed.role,
-    bindings: parsed.to.split(',').map((id) => id.trim()),
+    bindings,
     reason: parsed.reason,
     ...(now ? { now } : {}),
   });
