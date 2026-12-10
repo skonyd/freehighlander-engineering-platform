@@ -1,0 +1,38 @@
+# Producer / reviewer with a machine-readable verdict. The reviewer must answer with
+#   {"verdict": "PASS" | "FAIL" | "NEEDS_HUMAN", "reasons": ["..."]}
+# FAIL stops the run (no fallback, no model shopping); NEEDS_HUMAN halts for an operator decision.
+#   npm run fh -- run examples/workflows/code-review-verdict.yaml --task "Add a /health endpoint"
+id: code-review-verdict
+version: 1.0.0
+classification: INTERNAL
+riskTier: HIGH
+
+providers:
+  strong: { type: mock, mockVerdict: PASS } # swap for { type: openai-compatible, baseUrl: ... }
+  cheap: { type: mock }
+
+bindings:
+  planner-strong: { provider: strong, model: strong-model }
+  coder-cheap: { provider: cheap, model: cheap-model }
+  reviewer-strong: { provider: strong, model: strong-model }
+
+roles:
+  planner:
+    bindings: [planner-strong]
+    instructions: Write a short, numbered implementation plan for the task.
+  coder:
+    bindings: [coder-cheap]
+    instructions: Implement the plan above and describe the change.
+  reviewer:
+    bindings: [reviewer-strong]
+    instructions: Review the change against the plan. Be strict; list concrete reasons.
+    output: { type: verdict, repairAttempts: 1 }
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: code, kind: MODEL, role: coder }
+  - { id: review, kind: MODEL, role: reviewer }
+
+edges:
+  - { from: plan, to: code }
+  - { from: code, to: review }

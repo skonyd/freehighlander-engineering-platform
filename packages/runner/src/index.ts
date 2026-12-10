@@ -42,3 +42,16 @@ export {
   type CircuitStore,
   type FileCircuitStore,
 } from './circuit-store.js';
+export {
+  DEFAULT_REPAIR_ATTEMPTS,
+  MAX_REPAIR_ATTEMPTS,
+  StructuredOutputError,
+  VERDICT_SCHEMA,
+  parseSchemaLite,
+  parseStructuredReply,
+  validateAgainstSchema,
+  type JsonSchemaLite,
+  type OutputSpec,
+  type Verdict,
+  type VerdictValue,
+} from './output-schema.js';

@@ -1,3 +1,10 @@
+import {
+  DEFAULT_REPAIR_ATTEMPTS,
+  MAX_REPAIR_ATTEMPTS,
+  parseSchemaLite,
+  type OutputSpec,
+  type VerdictValue,
+} from './output-schema.js';
 import type { DataClassification } from '@freehighlander/governance';
 import {
   publishWorkflow,
@@ -36,6 +43,8 @@ export interface RoleSpec {
   readonly bindings?: readonly string[];
   readonly effort?: string;
   readonly instructions: string;
+  /** Output contract; default is free text. `verdict`/`json` are validated before use. */
+  readonly output?: OutputSpec;
 }
 
 export interface ProviderSpec {
@@ -43,6 +52,8 @@ export interface ProviderSpec {
   readonly baseUrl?: string;
   /** mock only: simulate a provider failure kind, e.g. quota_exhausted (for offline fallback demos). */
   readonly failWith?: string;
+  /** mock only: verdict returned for `verdict` roles (default PASS). */
+  readonly mockVerdict?: VerdictValue;
 }
 
 export interface BindingSpec {
@@ -131,6 +142,9 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
       type,
       ...(provider.baseUrl === undefined ? {} : { baseUrl: String(provider.baseUrl) }),
       ...(provider.failWith === undefined ? {} : { failWith: String(provider.failWith) }),
+      ...(provider.mockVerdict === undefined
+        ? {}
+        : { mockVerdict: parseMockVerdict(provider.mockVerdict, name) }),
     };
   }
 
@@ -183,6 +197,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
       ...(role.effort === undefined
         ? {}
         : { effort: asString(role.effort, `roles.${name}.effort`) }),
+      ...(role.output === undefined ? {} : { output: parseOutputSpec(role.output, name) }),
     };
   }
 
@@ -263,6 +278,37 @@ export function evaluateGate(gate: GateSpec, input: string): { passed: boolean; 
         ? { passed: true, reason: 'pattern matched' }
         : { passed: false, reason: 'pattern did not match' };
   }
+}
+
+function parseMockVerdict(value: unknown, provider: string): VerdictValue {
+  if (value !== 'PASS' && value !== 'FAIL' && value !== 'NEEDS_HUMAN') {
+    throw new Error(`providers.${provider}.mockVerdict must be PASS, FAIL or NEEDS_HUMAN`);
+  }
+  return value;
+}
+
+function parseOutputSpec(raw: unknown, role: string): OutputSpec {
+  const output = asRecord(raw, `roles.${role}.output`);
+  const type = asString(output.type, `roles.${role}.output.type`);
+  const repair = (): number => {
+    const attempts = Number(output.repairAttempts ?? DEFAULT_REPAIR_ATTEMPTS);
+    if (!Number.isInteger(attempts) || attempts < 0 || attempts > MAX_REPAIR_ATTEMPTS) {
+      throw new Error(
+        `roles.${role}.output.repairAttempts must be an integer between 0 and ${MAX_REPAIR_ATTEMPTS}`,
+      );
+    }
+    return attempts;
+  };
+  if (type === 'text') return { type };
+  if (type === 'verdict') return { type, repairAttempts: repair() };
+  if (type === 'json') {
+    return {
+      type,
+      schema: parseSchemaLite(output.schema, `roles.${role}.output.schema`),
+      repairAttempts: repair(),
+    };
+  }
+  throw new Error(`roles.${role}.output.type must be text, verdict or json`);
 }
 
 function parseGate(raw: unknown, nodeId: string): GateSpec {
