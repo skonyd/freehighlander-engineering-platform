@@ -188,7 +188,8 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
           model: definition.model,
           ...(definition.effort ? { effort: definition.effort } : {}),
           allowedRiskTiers: ['NORMAL', 'HIGH', 'CRITICAL'],
-          independenceGroup: definition.independenceGroup ?? bindingId,
+          independenceGroup:
+            definition.independenceGroup ?? `${definition.provider}/${definition.model}`,
         });
       }
     }
@@ -312,6 +313,10 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       taskHash: sha256(task),
       provider: provider.id,
       bindingPlans: bindingPlanHashes,
+      independence: spec.independence.enforce ? 'ENFORCED' : 'WAIVED',
+      ...(spec.independence.waiverReason
+        ? { independenceWaiverReason: spec.independence.waiverReason }
+        : {}),
     });
   }
 
