@@ -41,8 +41,12 @@ if (process.argv[2] === 'approver') {
     const {
       executeApproverInit,
       executeApproverList,
+      executeApproverLock,
       executeApproverRevoke,
+      executeApproverUnlock,
+      formatApproverLock,
       formatApproverRevoke,
+      formatApproverUnlock,
       formatApproverInit,
       formatApproverList,
       parseApproverArgs,
@@ -55,7 +59,11 @@ if (process.argv[2] === 'approver') {
         ? formatApproverInit(await executeApproverInit({ parsed, root }))
         : parsed.command === 'revoke'
           ? formatApproverRevoke(await executeApproverRevoke({ parsed, root }))
-          : formatApproverList(await executeApproverList({ root })),
+          : parsed.command === 'unlock'
+            ? formatApproverUnlock(await executeApproverUnlock({ parsed }))
+            : parsed.command === 'lock'
+              ? formatApproverLock(await executeApproverLock({ parsed }))
+              : formatApproverList(await executeApproverList({ root })),
     );
     process.exit(0);
   } catch (error) {

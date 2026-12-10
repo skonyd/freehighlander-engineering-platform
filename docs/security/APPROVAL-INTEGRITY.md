@@ -63,3 +63,16 @@ Before 1.7 a decision hash was a plain `sha256`; any process able to run `fh run
 
 - A budget override (human-approved continuation after exhaustion).
 - Hardware key (WebAuthn/PIV) support; enterprise identity stays under ADR-0023.
+
+## Session unlock (type the passphrase once)
+
+`fh approver unlock --id <name> [--ttl 2h]` asks for the passphrase once, then hands the decrypted key to a
+detached holder process (memory only, `~/.freehighlander/agent/<id>.sock`, dir `0700`, socket `0600`). Until the
+TTL (default 2h, max 8h) or `fh approver lock --id <name>`, `decide`, `memory add/remove`, `approver
+revoke` and `--allow-remote-egress` sign without prompting. `FH_NO_AGENT=1` forces the prompt.
+
+Trade-off, stated plainly: while unlocked, **any process running as your OS user can obtain the key**
+(same trust model as an ssh-agent), including an AI agent working in your session. The passphrase is no
+longer proof of human presence during the window. Keep the TTL short, lock when done, and treat the
+decision itself (`--approve`/`--deny`) as a human act: nothing here changes that the request hash binds
+exactly what was approved, and `fh run verify` still audits it. For the strictest posture, skip unlock.
