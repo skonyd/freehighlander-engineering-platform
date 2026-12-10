@@ -16,6 +16,18 @@
         "functions": 100
       }
     },
+    "apps/kuika": {
+      "observed": {
+        "lines": 96.06,
+        "branches": 85.0,
+        "functions": 97.97
+      },
+      "minimum": {
+        "lines": 96,
+        "branches": 85,
+        "functions": 97
+      }
+    },
     "apps/web": {
       "observed": {
         "lines": 89.29,

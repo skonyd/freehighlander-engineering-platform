@@ -1,0 +1,21 @@
+{
+  "name": "@freehighlander/kuika",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Optional FH-KUIKA productization module. Depends on the core; the core never depends on it.",
+  "exports": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test test/*.test.mjs",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@freehighlander/contracts": "0.0.0",
+    "@freehighlander/control-plane": "0.0.0",
+    "@freehighlander/model-runtime": "0.0.0",
+    "@freehighlander/web": "0.0.0"
+  }
+}

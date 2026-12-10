@@ -123,7 +123,7 @@ This ordering preserves the distinction between completed core V3 authority cuto
 
 ## Optional productization module — FH-KUIKA
 
-Canonical detailed plan: [FH-KUIKA module roadmap](../modules/kuika-inspired-productization/ROADMAP.md).
+Canonical detailed plan: [FH-KUIKA module roadmap](../../apps/kuika/docs/ROADMAP.md).
 
 | Work item | Product capability | Priority | Pre-cutover scope | Activation dependency |
 | --- | --- | --- | --- | --- |

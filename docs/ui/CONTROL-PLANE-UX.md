@@ -62,7 +62,7 @@ The primary/default UX remains the existing AI work flow. Optional modules must 
 Kuika-inspired Studio/productization UX is intentionally isolated from this core control-plane contract.
 
 See:
-- [FH-KUIKA module roadmap](../modules/kuika-inspired-productization/ROADMAP.md)
-- [FH-KUIKA product UX](../modules/kuika-inspired-productization/UX.md)
+- [FH-KUIKA module roadmap](../../apps/kuika/docs/ROADMAP.md)
+- [FH-KUIKA product UX](../../apps/kuika/docs/UX.md)
 
 The optional module must not become a dependency required for core runtime correctness or alter authority semantics.
