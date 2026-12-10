@@ -39,11 +39,16 @@ for (const workspace of workspaces) {
   await fs.rm(path.join(root, workspace, 'dist'), { recursive: true, force: true });
 }
 
-const npmCommand = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-const rebuild = spawnSync(npmCommand, ['run', 'build'], {
-  cwd: root,
-  encoding: 'utf8',
-});
+// Node refuses to spawn npm.cmd without a shell on Windows (EINVAL), so run npm's own CLI through node
+// when invoked via npm, and fall back to a shell only on Windows.
+const npmCli = process.env.npm_execpath;
+const rebuild = npmCli
+  ? spawnSync(process.execPath, [npmCli, 'run', 'build'], { cwd: root, encoding: 'utf8' })
+  : spawnSync('npm', ['run', 'build'], {
+      cwd: root,
+      encoding: 'utf8',
+      shell: process.platform === 'win32',
+    });
 
 if (rebuild.stdout) process.stdout.write(rebuild.stdout);
 if (rebuild.stderr) process.stderr.write(rebuild.stderr);

@@ -39,6 +39,7 @@
     "check:build-integrity": "node tools/project/check-build-integrity.mjs",
     "check:publish-safety": "node tools/project/check-publish-safety.mjs",
     "check:workspace-resolution": "node tools/project/check-workspace-resolution.mjs",
+    "check:packaging": "npm run check:build-integrity && npm run check:build-completeness && npm run check:publish-safety && npm run check:entrypoints && npm run check:workspace-resolution",
     "check:entrypoints": "node tools/project/check-entrypoints.mjs",
     "check:build-completeness": "node tools/project/check-build-completeness.mjs",
     "secrets": "npm run build -w @freehighlander/governance -w @freehighlander/persistence && node tools/project/secrets.mjs",
