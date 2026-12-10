@@ -2,6 +2,40 @@
 
 import { parseFhResumeArgs, runFhResume } from './project/lib/fh-resume-command.mjs';
 
+if (process.argv[2] === 'memory') {
+  try {
+    const {
+      executeMemoryAdd,
+      executeMemoryList,
+      executeMemoryRemove,
+      formatMemoryList,
+      parseMemoryArgs,
+    } = await import('./project/lib/fh-memory.mjs');
+    const { findRepoRoot } = await import('./project/lib/state.mjs');
+    const parsed = parseMemoryArgs(process.argv.slice(3));
+    const root = await findRepoRoot();
+    if (parsed.command === 'add') {
+      const entry = await executeMemoryAdd({ parsed, root });
+      console.log(
+        `added ${entry.id} [${entry.tag}] signed by ${entry.approverId}; commit .freehighlander/memory/entries.json`,
+      );
+    } else if (parsed.command === 'remove') {
+      await executeMemoryRemove({ parsed, root });
+      console.log(
+        `removed ${parsed.id} (signed removal recorded); commit .freehighlander/memory/entries.json`,
+      );
+    } else {
+      console.log(formatMemoryList(await executeMemoryList({ parsed, root })));
+    }
+    process.exit(0);
+  } catch (error) {
+    console.error(
+      `FreeHighlander fh memory FAIL: ${error instanceof Error ? error.message : error}`,
+    );
+    process.exit(1);
+  }
+}
+
 if (process.argv[2] === 'approver') {
   try {
     const {

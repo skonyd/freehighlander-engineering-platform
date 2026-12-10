@@ -1,3 +1,4 @@
+import { DEFAULT_MEMORY_BYTES, MAX_MEMORY_BYTES, MEMORY_TAG, MIN_MEMORY_BYTES } from './memory.js';
 import { DEFAULT_COMMAND_TIMEOUT_MS, type CommandAction } from './workspace.js';
 import { DEFAULT_WARN_AT, type BudgetLimits, type BudgetSpec, type Pricing } from './budget.js';
 import {
@@ -40,6 +41,11 @@ export const MAX_PARALLEL_CONCURRENCY = 16;
 
 export interface ParallelSpec {
   readonly maxConcurrency: number;
+}
+
+export interface MemorySpec {
+  readonly tags: readonly string[];
+  readonly maxBytes: number;
 }
 
 export type DebateStrategy = 'unanimous' | 'majority';
@@ -104,6 +110,7 @@ export interface RunnableWorkflowSpec {
   readonly budget: BudgetSpec;
   readonly commands: Readonly<Record<string, CommandAction>>;
   readonly debates: Readonly<Record<string, DebateSpec>>;
+  readonly memories: Readonly<Record<string, MemorySpec>>;
   readonly independence: IndependenceSpec;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
   readonly bindings: Readonly<Record<string, BindingSpec>>;
@@ -134,6 +141,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
   const parallel: Record<string, ParallelSpec> = {};
   const commands: Record<string, CommandAction> = {};
   const debateNodes: Record<string, unknown> = {};
+  const memories: Record<string, MemorySpec> = {};
   const nodes = nodesRaw.map((entry, index) => {
     const node = asRecord(entry, `nodes[${index}]`);
     const id = asString(node.id, `nodes[${index}].id`);
@@ -141,6 +149,12 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     if (node.gate !== undefined) gates[id] = parseGate(node.gate, id);
     if (kind === 'COMMAND') commands[id] = parseCommand(node.command, id);
     if (kind === 'DEBATE') debateNodes[id] = node.debate;
+    if (node.memory !== undefined) {
+      if (kind !== 'MODEL' && kind !== 'DEBATE') {
+        throw new Error(`nodes[${id}].memory is only valid on MODEL and DEBATE nodes`);
+      }
+      memories[id] = parseMemorySpec(node.memory, id);
+    }
     if (kind === 'PARALLEL') {
       const maxConcurrency = Number(node.maxConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY);
       if (
@@ -368,6 +382,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     budget,
     commands,
     debates,
+    memories,
     independence,
     providers,
     bindings,
@@ -466,6 +481,31 @@ function checkReviewerIndependence(
       }
     }
   }
+}
+
+function parseMemorySpec(raw: unknown, nodeId: string): MemorySpec {
+  const memory = asRecord(raw, `nodes[${nodeId}].memory`);
+  for (const key of Object.keys(memory)) {
+    if (key !== 'tags' && key !== 'maxBytes') {
+      throw new Error(`nodes[${nodeId}].memory has unknown key "${key}"`);
+    }
+  }
+  const tags = asArray(memory.tags, `nodes[${nodeId}].memory.tags`).map((entry, index) =>
+    asString(entry, `nodes[${nodeId}].memory.tags[${index}]`),
+  );
+  if (tags.length < 1 || tags.length > 8 || new Set(tags).size !== tags.length) {
+    throw new Error(`nodes[${nodeId}].memory.tags needs 1-8 distinct tags`);
+  }
+  for (const tag of tags) {
+    if (!MEMORY_TAG.test(tag)) throw new Error(`nodes[${nodeId}].memory tag "${tag}" is invalid`);
+  }
+  const maxBytes = Number(memory.maxBytes ?? DEFAULT_MEMORY_BYTES);
+  if (!Number.isInteger(maxBytes) || maxBytes < MIN_MEMORY_BYTES || maxBytes > MAX_MEMORY_BYTES) {
+    throw new Error(
+      `nodes[${nodeId}].memory.maxBytes must be an integer between ${MIN_MEMORY_BYTES} and ${MAX_MEMORY_BYTES}`,
+    );
+  }
+  return { tags, maxBytes };
 }
 
 const OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
