@@ -7,7 +7,10 @@ import { fileURLToPath } from 'node:url';
 
 import {
   buildNamedProviders,
+  executeFhDecide,
+  executeFhResume,
   executeFhRun,
+  formatDecideSummary,
   formatRunSummary,
   isLocalEndpoint,
   loadWorkflowFile,
@@ -124,4 +127,94 @@ test('named providers use per-provider API keys and detect remote endpoints', ()
   assert.equal(providers.cloud.remote, true);
   assert.equal(providers.fake.remote, false);
   assert.equal(providers.cloud.adapter.id, 'cloud');
+});
+
+test('fh run halts at a HUMAN node, records a decision and resumes', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-human-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const parsed = parseFhRunArgs([
+      path.join(repo, 'examples', 'workflows', 'plan-human-gate.yaml'),
+      '--task',
+      'Add a health endpoint',
+    ]);
+    const first = await executeFhRun({ parsed, root, env: {} });
+    assert.equal(first.result.status, 'HUMAN_REQUIRED');
+    assert.match(formatRunSummary(first), /review:  npm run fh -- run decide/);
+    const runId = first.result.runId;
+
+    const review = parseFhRunArgs(['decide', runId, '--node', 'approve']);
+    const reviewed = await executeFhDecide({ parsed: review, root });
+    assert.equal(reviewed.recorded, false);
+    assert.match(formatDecideSummary(reviewed, review), /reviewed output/);
+
+    const stillHalted = await executeFhResume({
+      parsed: parseFhRunArgs(['resume', runId]),
+      root,
+      env: {},
+    });
+    assert.equal(stillHalted.result.status, 'HUMAN_REQUIRED');
+
+    await assert.rejects(
+      executeFhDecide({
+        parsed: parseFhRunArgs(['decide', runId, '--node', 'approve', '--approve']),
+        root,
+      }),
+      /--by/,
+    );
+    await assert.rejects(
+      executeFhDecide({ parsed: parseFhRunArgs(['decide', runId, '--node', 'plan']), root }),
+      /not awaiting/,
+    );
+
+    const decide = parseFhRunArgs([
+      'decide',
+      runId,
+      '--node',
+      'approve',
+      '--approve',
+      '--by',
+      'tester',
+    ]);
+    const decided = await executeFhDecide({ parsed: decide, root });
+    assert.equal(decided.recorded, true);
+    assert.match(formatDecideSummary(decided, decide), /recorded APPROVE/);
+
+    const resumed = await executeFhResume({
+      parsed: parseFhRunArgs(['resume', runId]),
+      root,
+      env: {},
+    });
+    assert.equal(resumed.result.status, 'COMPLETED');
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(resumed.databasePath);
+    const row = db.prepare('SELECT status FROM runs WHERE run_id = ?').get(runId);
+    db.close();
+    assert.equal(row.status, 'COMPLETED');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('decide/resume argument parsing', () => {
+  assert.throws(() => parseFhRunArgs(['decide']), /run id is required/);
+  assert.throws(() => parseFhRunArgs(['decide', 'abcdefgh-1']), /--node is required/);
+  assert.throws(
+    () => parseFhRunArgs(['decide', 'abcdefgh-1', '--node', 'n', '--approve', '--deny']),
+    /either/,
+  );
+  assert.throws(() => parseFhRunArgs(['resume', 'abcdefgh-1', '--wat']), /unknown option/);
+  assert.throws(() => parseFhRunArgs(['resume', 'abcdefgh-1', '--by']), /requires a value/);
+  assert.throws(
+    () => parseFhRunArgs(['resume', 'abcdefgh-1', '--provider', 'openai-compatible']),
+    /--base-url/,
+  );
+  const ok = parseFhRunArgs(['resume', 'abcdefgh-1', '--allow-remote-egress', '--json']);
+  assert.equal(ok.command, 'resume');
+  assert.equal(ok.allowRemoteEgress, true);
+  assert.equal(parseFhRunArgs(['decide', 'abcdefgh-1', '--node', 'n', '--deny']).decision, 'DENY');
 });

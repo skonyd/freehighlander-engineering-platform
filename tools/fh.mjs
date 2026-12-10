@@ -4,11 +4,27 @@ import { parseFhResumeArgs, runFhResume } from './project/lib/fh-resume-command.
 
 if (process.argv[2] === 'run') {
   try {
-    const { executeFhRun, formatRunSummary, parseFhRunArgs, runExitCode } =
-      await import('./project/lib/fh-run.mjs');
+    const {
+      executeFhDecide,
+      executeFhResume,
+      executeFhRun,
+      formatDecideSummary,
+      formatRunSummary,
+      parseFhRunArgs,
+      runExitCode,
+    } = await import('./project/lib/fh-run.mjs');
     const { findRepoRoot } = await import('./project/lib/state.mjs');
     const parsed = parseFhRunArgs(process.argv.slice(3));
-    const outcome = await executeFhRun({ parsed, root: await findRepoRoot() });
+    const root = await findRepoRoot();
+    if (parsed.command === 'decide') {
+      const decided = await executeFhDecide({ parsed, root });
+      console.log(formatDecideSummary(decided, parsed));
+      process.exit(decided.recorded ? 0 : 2);
+    }
+    const outcome =
+      parsed.command === 'resume'
+        ? await executeFhResume({ parsed, root })
+        : await executeFhRun({ parsed, root });
     console.log(parsed.json ? JSON.stringify(outcome.result, null, 2) : formatRunSummary(outcome));
     process.exit(runExitCode(outcome.result.status));
   } catch (error) {

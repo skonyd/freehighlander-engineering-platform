@@ -1,0 +1,26 @@
+# Human approval demo: the run halts at `approve` until an operator decides, then resumes.
+#   npm run fh -- run examples/workflows/plan-human-gate.yaml --task "Add a /health endpoint"
+#   npm run fh -- run decide <runId> --node approve                       # review what you approve
+#   npm run fh -- run decide <runId> --node approve --approve --by "<your name>"
+#   npm run fh -- run resume <runId>
+id: plan-human-gate
+version: 1.0.0
+classification: INTERNAL
+riskTier: HIGH
+
+roles:
+  planner:
+    model: local-planner
+    instructions: Write a short, numbered implementation plan for the task.
+  executor:
+    model: local-executor
+    instructions: Summarize the approved plan as a hand-off note.
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: approve, kind: HUMAN }
+  - { id: handoff, kind: MODEL, role: executor }
+
+edges:
+  - { from: plan, to: approve }
+  - { from: approve, to: handoff }

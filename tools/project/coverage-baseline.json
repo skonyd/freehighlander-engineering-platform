@@ -198,14 +198,14 @@
     },
     "packages/runner": {
       "observed": {
-        "lines": 99.61,
-        "branches": 96.21,
-        "functions": 93.75
+        "lines": 99.7,
+        "branches": 96.39,
+        "functions": 95.56
       },
       "minimum": {
         "lines": 99,
         "branches": 96,
-        "functions": 93
+        "functions": 95
       }
     },
     "packages/security": {
