@@ -1,0 +1,67 @@
+# Pilot 1.8 on this repository with subscription CLIs (no API keys): Claude Code plans and reviews,
+# Codex writes the change in an isolated worktree, the registered install/test commands verify it,
+# and a signed human approval is required. Nothing is committed or pushed.
+#
+#   npm run fh -- run check examples/workflows/pilot-self-cli.yaml --allow-remote-egress --by demo
+#   npm run fh -- run examples/workflows/pilot-self-cli.yaml --task "<task>" --allow-remote-egress --by demo
+id: pilot-self-cli
+version: 1.0.0
+classification: INTERNAL
+riskTier: HIGH
+
+budget:
+  run: { maxModelCalls: 12, maxTokens: 300000, maxWallClockMs: 3600000 }
+  warnAt: 0.8
+
+providers:
+  claude-sub: { type: cli, cli: claude-code }
+  codex-sub: { type: cli, cli: codex }
+
+bindings:
+  planner-claude: { provider: claude-sub, model: default }
+  coder-codex: { provider: codex-sub, model: default }
+  reviewer-claude: { provider: claude-sub, model: default }
+
+roles:
+  planner:
+    bindings: [planner-claude]
+    instructions: >
+      Read the task and write a concise, numbered implementation plan. Name the files to change and the
+      tests that prove it works. Do not write code.
+    timeoutMs: 300000
+  coder:
+    bindings: [coder-codex]
+    instructions: >
+      Implement the plan. Reply with the COMPLETE new content of every file you create or change.
+      Touch only what the plan requires.
+    output: { type: changes, repairAttempts: 2 }
+    timeoutMs: 900000
+  reviewer:
+    bindings: [reviewer-claude]
+    instructions: >
+      You review a diff against the plan and the test output. Be strict. PASS only if the change is
+      correct, minimal and tested; FAIL with concrete reasons otherwise; NEEDS_HUMAN if you cannot judge.
+    output: { type: verdict, repairAttempts: 1 }
+    timeoutMs: 300000
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: code, kind: MODEL, role: coder }
+  - { id: apply, kind: COMMAND, command: { action: apply-changes, from: code } }
+  - { id: install, kind: COMMAND, command: { action: run, id: install, timeoutMs: 600000 } }
+  - { id: test, kind: COMMAND, command: { action: run, id: test, timeoutMs: 600000 } }
+  - { id: diff, kind: COMMAND, command: { action: diff } }
+  - { id: review, kind: MODEL, role: reviewer }
+  - { id: approve, kind: HUMAN }
+
+edges:
+  - { from: plan, to: code }
+  - { from: code, to: apply }
+  - { from: apply, to: install }
+  - { from: install, to: test }
+  - { from: test, to: diff }
+  - { from: diff, to: review }
+  - { from: review, to: approve }
+  - { from: diff, to: approve }
+  - { from: install, to: approve }
+  - { from: test, to: approve }
