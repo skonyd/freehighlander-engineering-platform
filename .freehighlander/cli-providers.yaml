@@ -33,3 +33,18 @@ providers:
     model_flag: --model
     env: [PATH, HOME]
     locality: REMOTE
+  # Antigravity CLI (agy): prompt goes over stdin as stream-json (argv would leak it into `ps`).
+  # Log in once by running `agy` interactively; headless runs reuse the saved session.
+  antigravity:
+    executable: agy
+    args:
+      - --input-format
+      - stream-json
+      - --output-format
+      - stream-json
+      - --disable-slash-commands
+      - --sandbox
+    model_flag: --model
+    format: agy-stream-json
+    env: [PATH, HOME]
+    locality: REMOTE

@@ -172,3 +172,52 @@ test('codex-jsonl: usage from turn.completed, answer from the output file, noise
   }).invoke(request);
   assert.equal(noUsage.usage, undefined);
 });
+
+test('agy-stream-json: prompt is wrapped as NDJSON on stdin; result event gives answer and usage', async () => {
+  const { env } = await fake(
+    `let s='';process.stdin.on('data',d=>s+=d).on('end',()=>{const m=JSON.parse(s.trim());console.log('banner');console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',response:m.message.content+'!',usage:{input_tokens:10,cache_read_tokens:5,output_tokens:2,thinking_tokens:1}}}));});`,
+  );
+  const response = await new CliProviderAdapter('t', {
+    executable: 'faketool',
+    format: 'agy-stream-json',
+    env,
+  }).invoke(request);
+  assert.equal(response.output, 'hello!');
+  assert.deepEqual(response.usage, {
+    inputTokens: 15,
+    cachedInputTokens: 5,
+    outputTokens: 3,
+    totalTokens: 18,
+  });
+  const failed = await fake(
+    `console.log(JSON.stringify({event:'result',result:{status:'ERROR',error:'authentication required'}}));`,
+  );
+  await assert.rejects(
+    new CliProviderAdapter('t', {
+      executable: 'faketool',
+      format: 'agy-stream-json',
+      env: failed.env,
+    }).invoke(request),
+    { kind: 'auth_unavailable' },
+  );
+  const none = await fake(`console.log(JSON.stringify({event:'init'}));`);
+  await assert.rejects(
+    new CliProviderAdapter('t', {
+      executable: 'faketool',
+      format: 'agy-stream-json',
+      env: none.env,
+    }).invoke(request),
+    { kind: 'malformed_output' },
+  );
+  const bare = await fake(
+    `console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',response:5}}));console.log(JSON.stringify({event:'result',result:{status:'SUCCESS',response:'x'}}));`,
+  );
+  await assert.rejects(
+    new CliProviderAdapter('t', {
+      executable: 'faketool',
+      format: 'agy-stream-json',
+      env: bare.env,
+    }).invoke(request),
+    { kind: 'malformed_output' },
+  );
+});
