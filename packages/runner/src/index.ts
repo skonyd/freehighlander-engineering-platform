@@ -10,7 +10,9 @@ export {
 export {
   evaluateGate,
   parseRunnableWorkflow,
+  DEFAULT_CIRCUIT_BREAKER,
   type BindingSpec,
+  type CircuitBreakerSpec,
   type GateSpec,
   type ProviderSpec,
   type RiskTier,
@@ -31,3 +33,9 @@ export {
   writeRunState,
   type RunState,
 } from './state-store.js';
+export {
+  InMemoryCircuitStore,
+  openFileCircuitStore,
+  type CircuitStore,
+  type FileCircuitStore,
+} from './circuit-store.js';

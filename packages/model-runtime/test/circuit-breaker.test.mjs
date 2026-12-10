@@ -172,3 +172,53 @@ test('invalid circuit policies and clock inputs fail closed', () => {
   assert.throws(() => circuit.beforeRequest(-1), /nowMs/);
   assert.throws(() => circuit.recordFailure('quota_exhausted', 1, -1), /retryAfterMs/);
 });
+
+test('breaker can be restored from a persisted snapshot and rejects invalid snapshots', () => {
+  const policy = { failureThreshold: 1, openDurationMs: 1_000 };
+  const original = new ProviderCircuitBreaker(policy);
+  original.recordFailure('quota_exhausted', 100);
+  const restored = ProviderCircuitBreaker.fromSnapshot(policy, original.snapshot());
+  assert.deepEqual(restored.snapshot(), original.snapshot());
+  assert.equal(restored.beforeRequest(500).allowed, false);
+  assert.equal(restored.beforeRequest(1_100).reason, 'HALF_OPEN_PROBE');
+
+  const closed = ProviderCircuitBreaker.fromSnapshot(policy, {
+    state: 'CLOSED',
+    consecutiveAvailabilityFailures: 0,
+  });
+  assert.equal(closed.beforeRequest(0).allowed, true);
+
+  assert.throws(
+    () =>
+      ProviderCircuitBreaker.fromSnapshot(policy, {
+        state: 'BROKEN',
+        consecutiveAvailabilityFailures: 0,
+      }),
+    /state is invalid/,
+  );
+  assert.throws(
+    () =>
+      ProviderCircuitBreaker.fromSnapshot(policy, {
+        state: 'CLOSED',
+        consecutiveAvailabilityFailures: -1,
+      }),
+    /failure count/,
+  );
+  assert.throws(
+    () =>
+      ProviderCircuitBreaker.fromSnapshot(policy, {
+        state: 'OPEN',
+        consecutiveAvailabilityFailures: 1,
+      }),
+    /requires nextProbeAtMs/,
+  );
+  assert.throws(
+    () =>
+      ProviderCircuitBreaker.fromSnapshot(policy, {
+        state: 'CLOSED',
+        consecutiveAvailabilityFailures: 0,
+        openedAtMs: -5,
+      }),
+    /nowMs/,
+  );
+});

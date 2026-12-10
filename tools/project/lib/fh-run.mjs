@@ -9,6 +9,7 @@ import { SqliteTelemetryStore } from '../../../packages/persistence/dist/index.j
 import {
   MockProviderAdapter,
   buildNodeApprovalRequest,
+  openFileCircuitStore,
   parseRunnableWorkflow,
   readRunState,
   recordOperatorDecision,
@@ -21,6 +22,7 @@ import { JsonlFileEventSink } from '../../../packages/telemetry/dist/index.js';
 const USAGE = `usage: fh run <workflow.yaml|json> --task "<text>" [options]
        fh run decide <runId> --node <id> [--approve|--deny --by <name>]
        fh run resume <runId>
+       fh run circuits [--reset <providerId>|--reset-all]
 
 options:
   --provider mock|openai-compatible   default: mock (offline, deterministic)
@@ -34,6 +36,7 @@ env:
   FH_PROVIDER_API_KEY_<PROVIDER_ID>   per-provider key for providers declared in the workflow file`;
 
 export function parseFhRunArgs(argv) {
+  if (argv[0] === 'circuits') return parseCircuitsArgs(argv);
   if (argv[0] === 'decide' || argv[0] === 'resume') return parseSubcommand(argv);
   const options = { provider: 'mock', json: false };
   const positional = [];
@@ -62,6 +65,25 @@ export function parseFhRunArgs(argv) {
     throw new Error('--base-url is required for the openai-compatible provider');
   }
   return { ...options, file: positional[0] };
+}
+
+function parseCircuitsArgs(argv) {
+  const parsed = { command: 'circuits' };
+  for (let index = 1; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--reset-all') {
+      parsed.resetAll = true;
+    } else if (arg === '--reset') {
+      const value = argv[(index += 1)];
+      if (value === undefined || value.startsWith('--'))
+        throw new Error('--reset requires a value');
+      parsed.reset = value;
+    } else {
+      throw new Error(`unknown option ${arg}\n${USAGE}`);
+    }
+  }
+  if (parsed.reset && parsed.resetAll) throw new Error('choose either --reset or --reset-all');
+  return parsed;
 }
 
 function parseSubcommand(argv) {
@@ -123,6 +145,7 @@ export async function executeFhRun({ parsed, root, env = process.env, now }) {
   }
 
   const providers = buildNamedProviders(spec.providers, env);
+  const circuitStore = await openFileCircuitStore(circuitsFile(root));
 
   const eventsFile = path.join(runtimeDir, 'events.jsonl');
   const result = await runWorkflow({
@@ -130,6 +153,7 @@ export async function executeFhRun({ parsed, root, env = process.env, now }) {
     task: parsed.task,
     provider,
     providers,
+    circuitStore,
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
     remote,
@@ -144,6 +168,36 @@ export async function executeFhRun({ parsed, root, env = process.env, now }) {
   });
   const databasePath = indexRun({ parsed, runtimeDir, eventsFile, env });
   return { result, databasePath, eventsFile };
+}
+
+const circuitsFile = (root) => path.join(root, '.freehighlander', 'runtime', 'circuits.json');
+
+/** List circuit-breaker state, or reset it (operator action). */
+export async function executeFhCircuits({ parsed, root, nowMs = Date.now() }) {
+  const store = await openFileCircuitStore(circuitsFile(root));
+  if (parsed.resetAll) await store.reset();
+  else if (parsed.reset) await store.reset(parsed.reset);
+  return {
+    nowMs,
+    reset: parsed.resetAll ? 'all' : (parsed.reset ?? null),
+    circuits: store.all(),
+  };
+}
+
+export function formatCircuits({ circuits, nowMs, reset }) {
+  const lines = reset ? [`reset: ${reset}`] : [];
+  const entries = Object.entries(circuits);
+  if (entries.length === 0) lines.push('no circuit state recorded');
+  for (const [id, snapshot] of entries) {
+    const wait =
+      snapshot.state === 'OPEN' && snapshot.nextProbeAtMs !== undefined
+        ? `  next probe in ${Math.max(0, Math.ceil((snapshot.nextProbeAtMs - nowMs) / 1000))}s`
+        : '';
+    lines.push(
+      `${id.padEnd(24)} ${snapshot.state.padEnd(9)} failures=${snapshot.consecutiveAvailabilityFailures}${wait}`,
+    );
+  }
+  return lines.join('\n');
 }
 
 const runsDirectory = (root) => path.join(root, '.freehighlander', 'runtime', 'runs');
@@ -251,6 +305,7 @@ export async function executeFhResume({ parsed, root, env = process.env }) {
     task: state.task,
     provider,
     providers,
+    circuitStore: await openFileCircuitStore(circuitsFile(root)),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
     remote,
