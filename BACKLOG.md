@@ -119,6 +119,25 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`
 
+## Pilot 1.8 sonuçları ve sıradakiler (2026-12-10, dal `pilot/1.8`, draft PR #505)
+
+Uçtan uca pilot koştu (Claude Code planlar/inceler, Codex yazar, gerçek testler, imzalı onay): `check:packaging` ve
+`countFailingWorkspaces` değişiklikleri bu hatla üretildi. Bulgular ve kapananlar:
+
+- [x] Kodlayıcı repoyu görmüyordu → `repoContext` (Faz A): harness, commit'li `HEAD`'den salt-okunur anlık görüntü verir;
+      kimin alabileceğini `.freehighlander/repo-access.yaml` belirler (varsayılan `none`, yedekler dahil fail-closed).
+- [x] İnceleyici test çıktısını görmüyordu → pilot workflow'una `test → review` kenarı eklendi.
+- [x] Rol/model devri → `fh run reassign` (workflow hash'i değişmez, bağımsızlık yeniden doğrulanır, biten iş/onay yeniden yazılmaz).
+- [x] Pilot komutları `commands.pilot.yaml`'a ayrıldı (varsayılan `commands.yaml` değişmedi).
+- [ ] Faz B: CLI sağlayıcılar için `worktree-read` / `worktree-write` (kendi araçlarıyla izole worktree'yi okur/yazar; push yok).
+- [ ] Faz C: ayarları arayüzden yönetme (yetki GUI'si üzerinden, insan onayı + audit; dashboard salt-okunur kalır).
+- [ ] Hash kapsamı: `repoContext`/`memory` yolları workflow hash'ine girmiyor.
+- [ ] Resume düşmüş düğümü yeniden denemiyor (yalnızca `reassign` ile sıfırlanıyor); `--retry <node>` düşünülebilir.
+- [ ] Çok platformluluk (Windows/macOS): `.gitattributes` + `.editorconfig`, ortak süreç başlatma yardımcısı (`.cmd`/`.exe`),
+      CI matrisi, Windows'ta düşen ~12 test. Önce Linux; bu ertelendi.
+- [ ] `main`'e almadan önce demo onaylayıcı güven deposu commit'i (`.freehighlander/approvers.json`) dal dışında bırakılmalı.
+- [ ] Hedef 1 ölçümü: aynı 5 görev, bu hat vs tek ajan (başarı oranı, token, süre).
+
 ## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %90
 
 - [x] 1.1 Orkestrasyon çekirdeği (`fh run`)
