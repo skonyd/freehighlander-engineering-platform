@@ -700,6 +700,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     readonly verdict?: string;
     readonly rounds: number;
     readonly strategy: string;
+    readonly weights?: Readonly<Record<string, number>>;
     readonly options: readonly string[];
     readonly opinions: readonly DebateOpinionRecord[];
     readonly adjudication?: DebateOpinionRecord;
@@ -774,7 +775,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
                       .map((reason) => `- ${reason}`)
                       .join('\n')}\n</opinion>`,
                 ),
-                'Reconsider and answer again. Change your position only if the arguments convince you.',
+                'Rebut: name the strongest argument against your position and answer it explicitly in your reasons. Change your position only if the arguments convince you.',
               ]
             : []),
         contract,
@@ -830,6 +831,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         ...(verdict === undefined ? {} : { verdict }),
         rounds,
         strategy: debate.strategy,
+        ...(debate.weights ? { weights: debate.weights } : {}),
         options: debate.options,
         opinions: [...opinions].sort(
           (left, right) => left.round - right.round || left.role.localeCompare(right.role),
@@ -868,11 +870,16 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       const last = opinions.filter((entry) => entry.round === round);
       if (debate.strategy === 'majority') {
         const counts = new Map<string, number>();
-        for (const entry of last) counts.set(entry.position, (counts.get(entry.position) ?? 0) + 1);
+        let totalWeight = 0;
+        for (const entry of last) {
+          const weight = debate.weights?.[entry.role] ?? 1;
+          totalWeight += weight;
+          counts.set(entry.position, (counts.get(entry.position) ?? 0) + weight);
+        }
         const [top, votes] = [...counts].sort(
           (a, b) => b[1] - a[1] || a[0].localeCompare(b[0]),
         )[0] as [string, number];
-        if (votes * 2 > last.length) return finish('MAJORITY', round + 1, top);
+        if (votes * 2 > totalWeight) return finish('MAJORITY', round + 1, top);
       }
       if (debate.adjudicator) {
         const adjudicated = await ask(debate.adjudicator, round + 1, last, [

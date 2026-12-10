@@ -71,11 +71,14 @@ export interface DebateSpec {
   readonly strategy: DebateStrategy;
   /** Optional independent role that decides when the bounded debate stays unresolved. */
   readonly adjudicator?: string;
+  /** Majority strategy only: integer vote weight (1-5) per participant; missing roles weigh 1. */
+  readonly weights?: Readonly<Record<string, number>>;
   readonly question: string;
 }
 
 export const MAX_DEBATE_PARTICIPANTS = 4;
 export const MAX_DEBATE_ROUNDS = 3;
+export const MAX_DEBATE_WEIGHT = 5;
 
 export type RiskTier = 'NORMAL' | 'HIGH' | 'CRITICAL';
 
@@ -694,6 +697,26 @@ function parseDebate(
   if (adjudicator && participants.includes(adjudicator)) {
     throw new Error(`${label}.adjudicator must not also be a participant`);
   }
+  let weights: Record<string, number> | undefined;
+  if (debate.weights !== undefined) {
+    if (strategy !== 'majority') throw new Error(`${label}.weights requires strategy: majority`);
+    weights = {};
+    for (const [name, value] of Object.entries(asRecord(debate.weights, `${label}.weights`))) {
+      if (!participants.includes(name)) {
+        throw new Error(`${label}.weights names ${name}, which is not a participant`);
+      }
+      if (
+        !Number.isInteger(value) ||
+        (value as number) < 1 ||
+        (value as number) > MAX_DEBATE_WEIGHT
+      ) {
+        throw new Error(
+          `${label}.weights.${name} must be an integer between 1 and ${MAX_DEBATE_WEIGHT}`,
+        );
+      }
+      weights[name] = value as number;
+    }
+  }
   const question =
     debate.question === undefined
       ? 'Choose the best position for the task and justify it.'
@@ -706,6 +729,7 @@ function parseDebate(
     maxRounds,
     strategy,
     ...(adjudicator ? { adjudicator } : {}),
+    ...(weights ? { weights } : {}),
     question,
   };
 }

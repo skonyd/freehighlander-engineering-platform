@@ -30,7 +30,7 @@ Ajanlar farklı modellerle çalışırken ortak bağlamı kullanır, kendi arala
 
 | # | İş paketi | Ağırlık | Durum | Tamamlanma |
 | --- | --- | ---: | --- | ---: |
-| 2.1 | `DEBATE` düğümü: sınırlı tur, yapılandırılmış pozisyon/gerekçe, anlaşmazlık yükseltme (debate engine runner'a bağlı) | 30 | Bitti (bağımsız tur 0, güvenilmeyen-veri tur bağlamı, unanimous/majority/adjudicator, insana yükseltme). Ağırlıklı oy, itiraz/çürütme turu sonraya | %85 |
+| 2.1 | `DEBATE` düğümü: sınırlı tur, yapılandırılmış pozisyon/gerekçe, anlaşmazlık yükseltme (debate engine runner'a bağlı) | 30 | Bitti (bağımsız tur 0, güvenilmeyen-veri tur bağlamı, unanimous/majority/adjudicator, insana yükseltme). Ağırlıklı oy (`weights`) ve açık itiraz yönergesi bitti | %95 |
 | 2.2 | Ortak bağlam / bellek: insan imzalı proje belleği (modeller okur, yazamaz), etiket/bütçe seçimi, hash'li izlenebilirlik, iptal/silme | 25 | Bitti. Anlamsal arama ve run'lardan önerilen girdilerin insan onayıyla alınması sonraya | %85 |
 | 2.3 | `LOOP` düğümü (bütçeye bağlı, sınırlı yineleme): üret → doğrula → incele → geri bildirimle düzelt | 10 | Bitti (1-5 tur, kayıtlı komut doğrulaması, bağımsız inceleyici, insana yükseltme) | %85 |
 | 2.4 | Model quorum / uzlaşı politikası (ADR-0022) entegrasyonu | 15 | Debate stratejileri (majority/adjudicator) bağlı; ADR-0022 quorum politikası tam entegrasyon sonraya | %35 |
