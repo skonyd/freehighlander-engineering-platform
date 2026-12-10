@@ -35,7 +35,7 @@ npm run fh -- run circuits [--reset <providerId>|--reset-all]
 | `--json` | Sonucu JSON yazdır |
 
 API anahtarı yalnızca ortam değişkeniyle verilir: `FH_PROVIDER_API_KEY`.
-Çıkış kodu: `0` tamamlandı, `1` başarısız, `2` insan onayı bekliyor / bloke.
+Çıkış kodu: `0` tamamlandı, `1` başarısız, `2` insan onayı bekliyor / bloke, `130` iptal edildi.
 
 ## Workflow dosyası
 
@@ -80,6 +80,40 @@ modelden "daha iyi cevap" aranmaz. Egress politikası her aday için ayrı değe
 aday atlanır. API anahtarı: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (yoksa `FH_PROVIDER_API_KEY`).
 Provider/binding kimlikleri 3–128 karakter olmalıdır. Çevrimdışı demo:
 `examples/workflows/plan-review-fallback.yaml`.
+
+## Bütçe, zaman aşımı ve iptal
+
+```yaml
+budget:
+  warnAt: 0.8                      # sınırın %80'inde tek seferlik budget.warning
+  run:   { maxModelCalls: 20, maxTokens: 200000, maxCostUsd: 2.5, maxWallClockMs: 1800000 }
+  roles: { coder: { maxTokens: 120000 } }
+roles:
+  planner: { model: x, instructions: "...", pricing: { inputPerMTokUsd: 3, outputPerMTokUsd: 15 }, timeoutMs: 120000 }
+bindings:                          # binding'lerde de aynı `pricing` alanı
+  coder-local: { provider: local, model: qwen, pricing: { inputPerMTokUsd: 0, outputPerMTokUsd: 0 } }
+```
+
+- **Kurallar** (`.freehighlander/budget-policy.yaml`): tükenen bütçe **asla PASS sayılmaz** — düğüm
+  `budget_exhausted` ile başarısız olur, sonrası bloke olur; gerekli kanıt bütçe için kırpılmaz; yetki maliyet
+  için düşürülmez; bütçe dolunca farklı modele "kaçılmaz" (fallback zinciri ilerlemez).
+- **Atomik rezervasyon:** her model çağrısından önce sınırlar kontrol edilip tahmini girdi (≈3 karakter/token)
+  aynı adımda rezerve edilir; paralel dallar aynı sayacı paylaşır, birlikte sınırı aşamaz. Çağrı sonrası gerçek
+  kullanım işlenir; sağlayıcı arayüzünde çıktı üst sınırı olmadığı için tek bir çağrı **kendi çıktısı kadar**
+  aşabilir ve bir sonraki çağrı reddedilir. Başarısız çağrı da çağrı sayısına yazılır.
+- **Maliyet:** `maxCostUsd` kullanıldığında kapsamdaki her rol/binding için `pricing` **zorunludur** (yerel model
+  için açık `0`); bilinmeyen fiyat = bilinmeyen harcama, workflow yüklenmez. Girdi/çıktı ayrımı yoksa en yüksek
+  fiyat uygulanır.
+- **Kalıcılık:** sayaç (token, maliyet, çağrı, geçen süre) `state.json` içinde saklanır; `resume` limitleri
+  sıfırlayamaz. Duvar saati yalnızca çalışılan süreyi sayar.
+- **Zaman aşımı:** her çağrı `min(rol timeoutMs, kalan duvar saati)` ile sınırlanır (varsayılan 120 sn).
+- **Telemetri:** `budget.warning` / `budget.exhausted` (kapsam, birim, sınır, tüketim). Özet çıktısında
+  `budget: calls=… tokens=… cost=$… elapsed=…` satırı vardır.
+- **İptal:** Ctrl-C yeni düğüm başlatmayı durdurur, çalışanlar biter, run `CANCELLED` olur (çıkış kodu 130) ve
+  `fh run resume <runId>` ile kaldığı yerden sürer; ikinci Ctrl-C zorla çıkar.
+- Sonraya kalanlar: sağlayıcı/proje-dönemi kapsamları (kalıcı, run'lar arası), bütçe aşımında insan onayıyla
+  override, çıktı token üst sınırının sağlayıcıya iletilmesi.
+- Demo: `examples/workflows/budgeted-pipeline.yaml`.
 
 ## Yapılandırılmış çıktı ve inceleme kararı (`output`)
 

@@ -31,6 +31,15 @@ import {
 } from '@freehighlander/orchestration';
 import { TelemetryEmitter, newRunId, type EventSink } from '@freehighlander/telemetry';
 
+import {
+  BudgetExceededError,
+  BudgetLedger,
+  costOf,
+  estimateInputTokens,
+  tokensOf,
+  type BudgetLedgerSnapshot,
+  type Pricing,
+} from './budget.js';
 import { InMemoryCircuitStore, type CircuitStore } from './circuit-store.js';
 import {
   StructuredOutputError,
@@ -54,9 +63,10 @@ interface Attempt {
   readonly providerId: string;
   readonly model: string;
   readonly effort?: string;
+  readonly pricing?: Pricing;
 }
 
-export type RunStatus = 'COMPLETED' | 'FAILED' | 'HUMAN_REQUIRED' | 'BLOCKED';
+export type RunStatus = 'COMPLETED' | 'FAILED' | 'HUMAN_REQUIRED' | 'BLOCKED' | 'CANCELLED';
 
 export interface RunWorkflowOptions {
   readonly spec: RunnableWorkflowSpec;
@@ -78,6 +88,8 @@ export interface RunWorkflowOptions {
   readonly resume?: RunState;
   /** Circuit-breaker state shared across runs (default: in-memory, fresh per run). */
   readonly circuitStore?: CircuitStore;
+  /** Abort to stop starting new nodes; in-flight nodes finish and the run can be resumed. */
+  readonly signal?: AbortSignal;
   /** Wall clock in ms for circuit decisions (injectable for tests). */
   readonly nowMs?: () => number;
   readonly timeoutMs?: number;
@@ -197,6 +209,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     }
   }
 
+  const ledger = new BudgetLedger(spec.budget, options.nowMs ?? Date.now, resume?.budget);
   const circuitStore = options.circuitStore ?? new InMemoryCircuitStore();
   const nowMs = options.nowMs ?? Date.now;
   const breakers = new Map<string, ProviderCircuitBreaker>();
@@ -437,18 +450,23 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
             providerId: binding.providerId,
             model: binding.model,
             ...(binding.effort ? { effort: binding.effort } : {}),
+            ...(spec.bindings[binding.bindingId]?.pricing
+              ? { pricing: spec.bindings[binding.bindingId]!.pricing! }
+              : {}),
           }))
         : [
             {
               providerId: provider.id,
               model: role.model as string,
               ...(role.effort ? { effort: role.effort } : {}),
+              ...(role.pricing ? { pricing: role.pricing } : {}),
             },
           ];
 
       let succeeded = false;
       let lastDetail = 'no provider attempt was made';
       let lastFailureClass: FailureClass = 'unknown';
+      let lastReason = 'egress_denied';
       for (const [index, attempt] of attempts.entries()) {
         const target = providerFor(attempt.providerId);
         const breaker = breakerFor(attempt.providerId);
@@ -487,6 +505,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         if (!egress.packet) {
           lastDetail = `provider egress denied: ${egress.decision.reason}`;
           lastFailureClass = 'policy';
+          lastReason = 'egress_denied';
           continue;
         }
 
@@ -514,13 +533,51 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
           let currentInput = baseInput;
           let usage: ProviderUsage | undefined;
           for (let repairs = 0; ; repairs += 1) {
-            const response = await target.adapter.invoke({
-              logicalRole: node.role as string,
-              input: currentInput,
-              model: attempt.model,
-              ...(attempt.effort ? { effort: attempt.effort } : {}),
-              timeoutMs: options.timeoutMs ?? 120_000,
-            });
+            const estimate = estimateInputTokens(currentInput);
+            const reservation = ledger.reserve(
+              node.role as string,
+              estimate,
+              costOf(attempt.pricing, { inputTokens: estimate, outputTokens: 0 }, estimate),
+            );
+            const remainingMs = ledger.remainingWallClockMs();
+            let response;
+            try {
+              response = await target.adapter.invoke({
+                logicalRole: node.role as string,
+                input: currentInput,
+                model: attempt.model,
+                ...(attempt.effort ? { effort: attempt.effort } : {}),
+                timeoutMs: Math.max(
+                  1,
+                  Math.min(
+                    role.timeoutMs ?? options.timeoutMs ?? 120_000,
+                    remainingMs ?? Number.POSITIVE_INFINITY,
+                  ),
+                ),
+              });
+            } catch (error) {
+              ledger.release(reservation);
+              throw error;
+            }
+            for (const notice of ledger.settle(reservation, {
+              tokens: tokensOf(response.usage, estimate),
+              costUsd: costOf(attempt.pricing, response.usage, estimate),
+            })) {
+              await emitter.emit(
+                notice.kind === 'warning' ? 'budget.warning' : 'budget.exhausted',
+                { nodeId: node.id },
+                {
+                  ...nodeMeta,
+                  budget: {
+                    scope: notice.scope,
+                    action: notice.kind === 'warning' ? 'WARN' : 'PAUSE_NEW_CALLS',
+                    limit: notice.limit,
+                    consumed: notice.consumed,
+                    unit: notice.unit,
+                  },
+                },
+              );
+            }
             usage = addUsage(usage, response.usage);
             if (!schema || !outputSpec) {
               produced = { text: response.output, repairs, ...(usage ? { usage } : {}) };
@@ -546,14 +603,36 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         } catch (error) {
           const kind = (error as { kind?: ProviderFailureKind }).kind;
           const failureClass = failureClassOf(kind);
+          const budgetError = error instanceof BudgetExceededError ? error : undefined;
           lastDetail =
-            error instanceof StructuredOutputError
-              ? error.message
+            error instanceof StructuredOutputError || budgetError
+              ? (error as Error).message
               : `provider call failed (${kind ?? 'unknown'})`;
-          lastFailureClass = failureClass;
+          lastFailureClass = budgetError ? 'policy' : failureClass;
+          lastReason = budgetError ? 'budget_exhausted' : 'egress_denied';
+          if (budgetError) {
+            await emitter.emit(
+              'budget.exhausted',
+              { nodeId: node.id },
+              {
+                ...nodeMeta,
+                budget: {
+                  scope: budgetError.violation.scope,
+                  action: 'PAUSE_NEW_CALLS',
+                  limit: budgetError.violation.limit,
+                  consumed: budgetError.violation.consumed,
+                  unit: budgetError.violation.unit,
+                },
+              },
+            );
+          }
           await emitter.emit(
             'model.call.completed',
-            { nodeId: node.id, errorKind: kind ?? 'unknown', attempt: index },
+            {
+              nodeId: node.id,
+              errorKind: budgetError ? 'budget_exhausted' : (kind ?? 'unknown'),
+              attempt: index,
+            },
             {
               ...nodeMeta,
               model: modelMeta,
@@ -666,7 +745,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         if (lastFailureClass === 'policy') {
           await emitter.emit(
             'node.completed',
-            { nodeId: node.id, reason: 'egress_denied' },
+            { nodeId: node.id, reason: lastReason },
             { ...nodeMeta, execution: { status: 'FAILED', failureClass: 'policy' } },
           );
           states = propagateWorkflowStates(workflow, states);
@@ -705,7 +784,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     running.add(task);
   };
   for (;;) {
-    if (fatal === undefined) {
+    if (fatal === undefined && !options.signal?.aborted) {
       const ready = workflow.definition.nodes
         .filter((node) => states[node.id] === 'READY')
         .sort((left, right) => left.id.localeCompare(right.id));
@@ -726,13 +805,16 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
   if (fatal !== undefined) throw fatal;
 
   const values = Object.values(states);
+  const unfinished = values.some((value) => value === 'READY' || value === 'PENDING');
   const status: RunStatus = values.includes('FAILED')
     ? 'FAILED'
-    : values.includes('HUMAN_REQUIRED')
-      ? 'HUMAN_REQUIRED'
-      : values.includes('BLOCKED')
-        ? 'BLOCKED'
-        : 'COMPLETED';
+    : options.signal?.aborted && unfinished
+      ? 'CANCELLED'
+      : values.includes('HUMAN_REQUIRED')
+        ? 'HUMAN_REQUIRED'
+        : values.includes('BLOCKED')
+          ? 'BLOCKED'
+          : 'COMPLETED';
   await emitter.emit(
     'run.completed',
     { status },
@@ -751,6 +833,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     bindingPlanHashes,
     pendingHuman: Object.fromEntries(pendingHuman),
     decisions,
+    budget: ledger.snapshot(),
   };
 
   return {

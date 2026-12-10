@@ -124,7 +124,7 @@ export async function loadWorkflowFile(file) {
   return parseRunnableWorkflow(file.endsWith('.json') ? JSON.parse(text) : parseYaml(text));
 }
 
-export async function executeFhRun({ parsed, root, env = process.env, now }) {
+export async function executeFhRun({ parsed, root, env = process.env, now, signal }) {
   const spec = await loadWorkflowFile(path.resolve(root, parsed.file));
   const dataPolicy = parseDataPolicyYaml(
     await readFile(path.join(root, '.freehighlander', 'data-policy.yaml'), 'utf8'),
@@ -159,6 +159,7 @@ export async function executeFhRun({ parsed, root, env = process.env, now }) {
     remote,
     policyApproved: parsed.allowRemoteEgress === true,
     artifactDir: path.join(runtimeDir, 'artifacts'),
+    ...(signal ? { signal } : {}),
     ...(now ? { now } : {}),
   });
 
@@ -283,7 +284,7 @@ export function formatDecideSummary(outcome, parsed) {
   ].join('\n');
 }
 
-export async function executeFhResume({ parsed, root, env = process.env }) {
+export async function executeFhResume({ parsed, root, env = process.env, signal }) {
   const state = await readRunState(runsDirectory(root), parsed.runId);
   const { spec, dataPolicy } = await loadContext(root, state);
   const providers = buildNamedProviders(spec.providers, env);
@@ -312,6 +313,7 @@ export async function executeFhResume({ parsed, root, env = process.env }) {
     remote,
     policyApproved: parsed.allowRemoteEgress === true,
     artifactDir: path.join(runtimeDir, 'artifacts'),
+    ...(signal ? { signal } : {}),
     resume: state,
   });
   await writeRunState(runsDirectory(root), { ...result.state, workflowFile: state.workflowFile });
@@ -357,6 +359,15 @@ export function formatRunSummary({ result, databasePath }) {
   for (const node of result.nodes.filter((entry) => entry.state === 'HUMAN_REQUIRED')) {
     lines.push(`review:  npm run fh -- run decide ${result.runId} --node ${node.nodeId}`);
   }
+  const budget = result.state.budget;
+  if (budget) {
+    lines.push(
+      `budget:  calls=${budget.calls} tokens=${budget.tokens} cost=$${budget.costUsd} elapsed=${Math.round(budget.elapsedMs / 1000)}s`,
+    );
+  }
+  if (result.status === 'CANCELLED') {
+    lines.push(`cancelled: continue with  npm run fh -- run resume ${result.runId}`);
+  }
   lines.push(`inspect: npm run inspect:run -- --run ${result.runId} --db ${databasePath}`);
   lines.push('dashboard: npm run dashboard:start');
   return lines.join('\n');
@@ -364,5 +375,6 @@ export function formatRunSummary({ result, databasePath }) {
 
 export function runExitCode(status) {
   if (status === 'COMPLETED') return 0;
+  if (status === 'CANCELLED') return 130;
   return status === 'FAILED' ? 1 : 2;
 }

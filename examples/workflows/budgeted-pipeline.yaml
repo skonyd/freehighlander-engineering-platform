@@ -1,0 +1,36 @@
+# Budget-guarded run: hard limits per run and per role, per-call timeouts, priced models.
+# Exhausted budget never counts as success: the node fails and successors are blocked.
+# Ctrl-C stops new nodes, lets in-flight ones finish and leaves the run resumable.
+#   npm run fh -- run examples/workflows/budgeted-pipeline.yaml --task "Add a /health endpoint"
+id: budgeted-pipeline
+version: 1.0.0
+classification: INTERNAL
+
+budget:
+  warnAt: 0.8 # one-time budget.warning at 80 % of any limit
+  run:
+    maxModelCalls: 20
+    maxTokens: 200000
+    maxCostUsd: 2.50
+    maxWallClockMs: 1800000 # 30 minutes in total (persisted across resume)
+  roles:
+    coder: { maxTokens: 120000, maxCostUsd: 0.50 }
+
+roles:
+  planner:
+    model: strong-model
+    instructions: Write a short, numbered implementation plan for the task.
+    pricing: { inputPerMTokUsd: 3, outputPerMTokUsd: 15 } # required when a cost limit is set
+    timeoutMs: 120000
+  coder:
+    model: local-coder
+    instructions: Implement the plan above and describe the change.
+    pricing: { inputPerMTokUsd: 0, outputPerMTokUsd: 0 } # local model: explicit zero
+    timeoutMs: 600000
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: code, kind: MODEL, role: coder }
+
+edges:
+  - { from: plan, to: code }

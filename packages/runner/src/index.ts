@@ -55,3 +55,12 @@ export {
   type Verdict,
   type VerdictValue,
 } from './output-schema.js';
+export {
+  BudgetExceededError,
+  BudgetLedger,
+  DEFAULT_WARN_AT,
+  type BudgetLedgerSnapshot,
+  type BudgetLimits,
+  type BudgetSpec,
+  type Pricing,
+} from './budget.js';

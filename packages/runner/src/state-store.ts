@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { HumanDecision } from '@freehighlander/governance';
 
 import type { PendingHuman } from './approval.js';
+import type { BudgetLedgerSnapshot } from './budget.js';
 
 export interface RunState {
   readonly schemaVersion: 1;
@@ -18,6 +19,8 @@ export interface RunState {
   readonly bindingPlanHashes: Readonly<Record<string, string>>;
   readonly pendingHuman: Readonly<Record<string, PendingHuman>>;
   readonly decisions: Readonly<Record<string, HumanDecision>>;
+  /** Consumed budget; persisted so `resume` cannot reset limits. */
+  readonly budget?: BudgetLedgerSnapshot;
 }
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;

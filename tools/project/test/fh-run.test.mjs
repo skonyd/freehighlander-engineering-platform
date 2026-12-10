@@ -344,3 +344,58 @@ test('fh run executes the verdict example and escalates NEEDS_HUMAN through deci
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('fh run reports budget usage and the budgeted example completes offline', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-budget-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const parsed = parseFhRunArgs([
+      path.join(repo, 'examples', 'workflows', 'budgeted-pipeline.yaml'),
+      '--task',
+      'Add a health endpoint',
+    ]);
+    const outcome = await executeFhRun({ parsed, root, env: {} });
+    assert.equal(outcome.result.status, 'COMPLETED');
+    assert.equal(outcome.result.state.budget.calls, 2);
+    assert.match(
+      formatRunSummary(outcome),
+      /budget:  calls=2 tokens=\d+ cost=\$[\d.e-]+ elapsed=\d+s/,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('cancelled runs are resumable and report exit code 130', async () => {
+  assert.equal(runExitCode('CANCELLED'), 130);
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-cancel-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const controller = new AbortController();
+    controller.abort();
+    const parsed = parseFhRunArgs([
+      path.join(repo, 'examples', 'workflows', 'plan-review.yaml'),
+      '--task',
+      'Add a health endpoint',
+    ]);
+    const cancelled = await executeFhRun({ parsed, root, env: {}, signal: controller.signal });
+    assert.equal(cancelled.result.status, 'CANCELLED');
+    assert.match(formatRunSummary(cancelled), /cancelled: continue with/);
+    const resumed = await executeFhResume({
+      parsed: parseFhRunArgs(['resume', cancelled.result.runId]),
+      root,
+      env: {},
+    });
+    assert.equal(resumed.result.status, 'COMPLETED');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
