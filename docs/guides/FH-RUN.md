@@ -449,3 +449,9 @@ subscription quotas. Every run appends its consumption to `.freehighlander/runti
 limits (the tighter wins); a used-up scope refuses the run before any model call. Override with
 `--ignore-project-budget "<reason>"` (≥10 chars, recorded in the usage log). `fh run usage` shows
 consumption against the limits. Resumed runs are not re-admitted.
+
+### Relevance-ranked memory
+
+A node's `memory:` request accepts `rank: relevance`: entries are ordered by lexical relevance to the
+task (BM25-style term weighting, deterministic, no embeddings or network; a zero score never drops an
+entry, it only ranks it last) before the byte budget is applied. Default `rank: recency` is unchanged.

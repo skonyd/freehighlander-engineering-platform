@@ -124,6 +124,7 @@ export {
   MIN_MEMORY_BYTES,
   createMemoryEntry,
   createMemoryRemoval,
+  relevanceScores,
   renderMemoryBlock,
   selectMemory,
   validateMemoryText,

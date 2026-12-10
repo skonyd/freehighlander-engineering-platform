@@ -46,6 +46,8 @@ export interface ParallelSpec {
 export interface MemorySpec {
   readonly tags: readonly string[];
   readonly maxBytes: number;
+  /** `recency` (default) or `relevance`: rank entries by lexical relevance to the task first. */
+  readonly rank: 'recency' | 'relevance';
 }
 
 export interface LoopSpec {
@@ -543,7 +545,7 @@ function checkReviewerIndependence(
 function parseMemorySpec(raw: unknown, nodeId: string): MemorySpec {
   const memory = asRecord(raw, `nodes[${nodeId}].memory`);
   for (const key of Object.keys(memory)) {
-    if (key !== 'tags' && key !== 'maxBytes') {
+    if (key !== 'tags' && key !== 'maxBytes' && key !== 'rank') {
       throw new Error(`nodes[${nodeId}].memory has unknown key "${key}"`);
     }
   }
@@ -562,7 +564,11 @@ function parseMemorySpec(raw: unknown, nodeId: string): MemorySpec {
       `nodes[${nodeId}].memory.maxBytes must be an integer between ${MIN_MEMORY_BYTES} and ${MAX_MEMORY_BYTES}`,
     );
   }
-  return { tags, maxBytes };
+  const rank = String(memory.rank ?? 'recency');
+  if (rank !== 'recency' && rank !== 'relevance') {
+    throw new Error(`nodes[${nodeId}].memory.rank must be recency or relevance`);
+  }
+  return { tags, maxBytes, rank };
 }
 
 function parseLoop(

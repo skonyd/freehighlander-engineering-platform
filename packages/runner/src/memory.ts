@@ -191,15 +191,17 @@ export interface MemorySelection {
  */
 export function selectMemory(
   views: readonly MemoryView[],
-  request: { tags: readonly string[]; maxBytes: number },
+  request: { tags: readonly string[]; maxBytes: number; query?: string },
 ): MemorySelection {
   const wanted = new Set(request.tags);
-  const candidates = views
-    .filter((view) => wanted.has(view.tag))
-    .sort(
-      (left, right) =>
-        right.signedAt.localeCompare(left.signedAt) || left.id.localeCompare(right.id),
-    );
+  const pool = views.filter((view) => wanted.has(view.tag));
+  const scores = request.query === undefined ? undefined : relevanceScores(pool, request.query);
+  const candidates = pool.sort(
+    (left, right) =>
+      (scores?.get(right.id) ?? 0) - (scores?.get(left.id) ?? 0) ||
+      right.signedAt.localeCompare(left.signedAt) ||
+      left.id.localeCompare(right.id),
+  );
   const selected: MemoryView[] = [];
   let bytes = 0;
   let omitted = 0;
@@ -213,6 +215,55 @@ export function selectMemory(
     selected.push(view);
   }
   return { selected, omitted, bytes };
+}
+
+const STOPWORDS = new Set(
+  'the and for are but not you all can had her was one our out has have this that with from they will would there their what about which when your into than them then these those been were also bir ve ile için bu şu olan gibi daha çok ama veya ise mi mı'.split(
+    ' ',
+  ),
+);
+
+function tokens(text: string): string[] {
+  return (text.toLocaleLowerCase('tr').match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter(
+    (word) => !STOPWORDS.has(word),
+  );
+}
+
+/**
+ * Lexical relevance (BM25-style term weighting, no embeddings, no network): entries that share rarer
+ * terms with the task rank higher. Deterministic; a zero score never excludes an entry, it only ranks last.
+ */
+export function relevanceScores(
+  views: readonly MemoryView[],
+  query: string,
+): ReadonlyMap<string, number> {
+  const queryTerms = new Set(tokens(query));
+  const docs = views.map((view) => ({ id: view.id, terms: tokens(`${view.tag} ${view.text}`) }));
+  const averageLength =
+    docs.reduce((sum, doc) => sum + doc.terms.length, 0) / (docs.length || 1) || 1;
+  const documentFrequency = new Map<string, number>();
+  for (const doc of docs) {
+    for (const term of new Set(doc.terms)) {
+      documentFrequency.set(term, (documentFrequency.get(term) ?? 0) + 1);
+    }
+  }
+  const scores = new Map<string, number>();
+  for (const doc of docs) {
+    const counts = new Map<string, number>();
+    for (const term of doc.terms) counts.set(term, (counts.get(term) ?? 0) + 1);
+    let score = 0;
+    for (const term of queryTerms) {
+      const frequency = counts.get(term);
+      if (!frequency) continue;
+      const df = documentFrequency.get(term) ?? 0;
+      const idf = Math.log(1 + (docs.length - df + 0.5) / (df + 0.5));
+      score +=
+        (idf * (frequency * 2.2)) /
+        (frequency + 1.2 * (0.25 + (0.75 * doc.terms.length) / averageLength));
+    }
+    scores.set(doc.id, Math.round(score * 1e6) / 1e6);
+  }
+  return scores;
 }
 
 export function renderMemoryBlock(selected: readonly MemoryView[]): string {
