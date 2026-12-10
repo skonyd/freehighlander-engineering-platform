@@ -36,6 +36,28 @@ if (process.argv[2] === 'memory') {
   }
 }
 
+if (process.argv[2] === 'repo-access') {
+  try {
+    const access = await import('./project/lib/fh-repo-access.mjs');
+    const { findRepoRoot } = await import('./project/lib/state.mjs');
+    const parsed = access.parseRepoAccessArgs(process.argv.slice(3));
+    const root = await findRepoRoot();
+    console.log(
+      parsed.command === 'set'
+        ? access.formatRepoAccessSet(await access.executeRepoAccessSet({ parsed, root }))
+        : parsed.command === 'log'
+          ? access.formatRepoAccessLog(await access.verifyRepoAccessLog(root))
+          : access.formatRepoAccessShow(await access.executeRepoAccessShow({ root })),
+    );
+    process.exit(0);
+  } catch (error) {
+    console.error(
+      `FreeHighlander fh repo-access FAIL: ${error instanceof Error ? error.message : error}`,
+    );
+    process.exit(1);
+  }
+}
+
 if (process.argv[2] === 'approver') {
   try {
     const {

@@ -41,7 +41,9 @@ export function parseRepoAccessPolicy(text) {
     if (!PROVIDER_KEY.test(key)) throw new Error(`repo-access.yaml: invalid provider key "${key}"`);
     const mode = String(value?.mode ?? 'none');
     if (!MODES.has(mode)) {
-      throw new Error(`repo-access.yaml: providers.${key}.mode must be none|snapshot`);
+      throw new Error(
+        `repo-access.yaml: providers.${key}.mode must be none|snapshot|worktree-read`,
+      );
     }
     providers[key] = mode;
   }

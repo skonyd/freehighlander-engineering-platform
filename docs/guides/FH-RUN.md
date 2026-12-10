@@ -478,6 +478,20 @@ read-only sandbox), and grants `providers.<id>.mode: worktree-read` in `repo-acc
 - A provider without a `worktree_read_args` profile refuses the call; `fh run check` reports it before the run.
 - Not yet: write access / git for the provider (`worktree-write`), planned.
 
+### Changing repository access: `fh repo-access`
+
+```
+fh repo-access show
+fh repo-access set codex worktree-read --by <approver> --reason "why this provider may read the repo"
+fh repo-access log
+```
+
+`set` is a human decision: it edits `.freehighlander/repo-access.yaml` (comments kept), is signed with the
+approver's key, and is appended to the hash-chained `.freehighlander/repo-access.audit.jsonl`. A tampered,
+reordered or untrusted record is reported by `show`/`log` and blocks further `set` calls. Commit both files so
+the change is reviewed. A GUI can call the same functions (`fh-repo-access.mjs`); it must not write the policy
+file any other way.
+
 ## Handing a role to another model mid-run (`reassign`)
 
 ```bash

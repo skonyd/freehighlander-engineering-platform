@@ -154,3 +154,4 @@ Uçtan uca pilot koştu (Claude Code planlar/inceler, Codex yazar, gerçek testl
 - [x] 2.1 DEBATE düğümü (bağımsız tur 0, unanimous/majority/adjudicator, insana yükseltme) - [x] 2.2 Ortak bağlam/bellek (insan imzalı proje belleği) - [ ] 2.3 LOOP (bitti) - [ ] 2.4 Model quorum - [ ] 2.5 Lineage/replay (verify + lineage bitti; tam replay açık)
 
 FH-KUIKA bu iki hedeften sonra, opsiyonel olarak ele alınır.
+- Faz B tamam (worktree-read), Faz C CLI tarafı tamam (`fh repo-access set/show/log`, imzalı + zincirli audit). Kalan: web arayüzünde ayar ekranı (`fh-repo-access.mjs` fonksiyonlarını çağırmalı), `worktree-write`.
