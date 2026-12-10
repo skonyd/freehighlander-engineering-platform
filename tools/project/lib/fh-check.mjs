@@ -17,6 +17,7 @@ import { openFileCircuitStore, readRunState } from '../../../packages/runner/dis
 import { committedTrustRoot, loadTrust } from './fh-approver.mjs';
 import { isLocalEndpoint, loadWorkflowFile, providerApiKey } from './fh-run.mjs';
 import { createMemoryPort } from './fh-memory.mjs';
+import { loadRepoAccessPolicy, repoAccessFor } from './fh-repo-context.mjs';
 import { loadCommandRegistry } from './fh-workspace.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -227,6 +228,27 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
       warnings.push(
         `${invalid} memory entr${invalid === 1 ? 'y is' : 'ies are'} untrusted or invalid and will be ignored`,
       );
+  }
+
+  // repository snapshots requested by nodes: every provider that could serve the role must be allowed
+  if (Object.keys(spec.repoContexts).length > 0) {
+    const access = repoAccessFor(await loadRepoAccessPolicy(root));
+    for (const nodeId of Object.keys(spec.repoContexts)) {
+      const role = spec.roles[workflow.nodes.find((node) => node.id === nodeId)?.role];
+      const providerIds = role?.bindings?.length
+        ? role.bindings.map((id) => spec.bindings[id]?.provider)
+        : [undefined];
+      for (const providerId of providerIds) {
+        const definition = providerId === undefined ? undefined : spec.providers[providerId];
+        const key =
+          definition?.type === 'cli' && definition.cli ? definition.cli : (providerId ?? 'default');
+        if (access(key) !== 'snapshot') {
+          errors.push(
+            `node ${nodeId}: provider "${key}" may not receive repository context (set providers.${key}.mode: snapshot in .freehighlander/repo-access.yaml)`,
+          );
+        }
+      }
+    }
   }
 
   // circuits

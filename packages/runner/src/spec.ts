@@ -1,4 +1,12 @@
 import { DEFAULT_MEMORY_BYTES, MAX_MEMORY_BYTES, MEMORY_TAG, MIN_MEMORY_BYTES } from './memory.js';
+import {
+  DEFAULT_REPO_CONTEXT_BYTES,
+  MAX_REPO_CONTEXT_BYTES,
+  MAX_REPO_CONTEXT_PATHS,
+  MIN_REPO_CONTEXT_BYTES,
+  normalizeRepoContextPath,
+  type RepoContextSpec,
+} from './repo-context.js';
 import { DEFAULT_COMMAND_TIMEOUT_MS, type CommandAction } from './workspace.js';
 import { DEFAULT_WARN_AT, type BudgetLimits, type BudgetSpec, type Pricing } from './budget.js';
 import {
@@ -130,6 +138,8 @@ export interface RunnableWorkflowSpec {
   readonly commands: Readonly<Record<string, CommandAction>>;
   readonly debates: Readonly<Record<string, DebateSpec>>;
   readonly memories: Readonly<Record<string, MemorySpec>>;
+  /** MODEL nodes that asked for a read-only repository snapshot (`repoContext`). */
+  readonly repoContexts: Readonly<Record<string, RepoContextSpec>>;
   readonly loops: Readonly<Record<string, LoopSpec>>;
   readonly independence: IndependenceSpec;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
@@ -163,6 +173,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
   const debateNodes: Record<string, unknown> = {};
   const loopNodes: Record<string, { raw: unknown; maxIterations: number }> = {};
   const memories: Record<string, MemorySpec> = {};
+  const repoContexts: Record<string, RepoContextSpec> = {};
   const nodes = nodesRaw.map((entry, index) => {
     const node = asRecord(entry, `nodes[${index}]`);
     const id = asString(node.id, `nodes[${index}].id`);
@@ -190,6 +201,12 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
         throw new Error(`nodes[${id}].memory is only valid on MODEL, DEBATE and LOOP nodes`);
       }
       memories[id] = parseMemorySpec(node.memory, id);
+    }
+    if (node.repoContext !== undefined) {
+      if (kind !== 'MODEL') {
+        throw new Error(`nodes[${id}].repoContext is only valid on MODEL nodes`);
+      }
+      repoContexts[id] = parseRepoContextSpec(node.repoContext, id);
     }
     if (kind === 'PARALLEL') {
       const maxConcurrency = Number(node.maxConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY);
@@ -441,6 +458,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     commands,
     debates,
     memories,
+    repoContexts,
     loops,
     independence,
     providers,
@@ -569,6 +587,44 @@ function parseMemorySpec(raw: unknown, nodeId: string): MemorySpec {
     throw new Error(`nodes[${nodeId}].memory.rank must be recency or relevance`);
   }
   return { tags, maxBytes, rank };
+}
+
+function parseRepoContextSpec(raw: unknown, nodeId: string): RepoContextSpec {
+  const context = asRecord(raw, `nodes[${nodeId}].repoContext`);
+  for (const key of Object.keys(context)) {
+    if (key !== 'paths' && key !== 'maxBytes') {
+      throw new Error(`nodes[${nodeId}].repoContext has unknown key "${key}"`);
+    }
+  }
+  const entries = asArray(context.paths, `nodes[${nodeId}].repoContext.paths`).map(
+    (entry, index) => {
+      const value = asString(entry, `nodes[${nodeId}].repoContext.paths[${index}]`);
+      try {
+        return normalizeRepoContextPath(value);
+      } catch (error) {
+        throw new Error(
+          `nodes[${nodeId}].repoContext.paths[${index}]: ${error instanceof Error ? error.message : String(error)}`,
+        );
+      }
+    },
+  );
+  if (entries.length < 1 || entries.length > MAX_REPO_CONTEXT_PATHS) {
+    throw new Error(`nodes[${nodeId}].repoContext.paths needs 1-${MAX_REPO_CONTEXT_PATHS} entries`);
+  }
+  if (new Set(entries).size !== entries.length) {
+    throw new Error(`nodes[${nodeId}].repoContext.paths must be distinct`);
+  }
+  const maxBytes = Number(context.maxBytes ?? DEFAULT_REPO_CONTEXT_BYTES);
+  if (
+    !Number.isInteger(maxBytes) ||
+    maxBytes < MIN_REPO_CONTEXT_BYTES ||
+    maxBytes > MAX_REPO_CONTEXT_BYTES
+  ) {
+    throw new Error(
+      `nodes[${nodeId}].repoContext.maxBytes must be an integer between ${MIN_REPO_CONTEXT_BYTES} and ${MAX_REPO_CONTEXT_BYTES}`,
+    );
+  }
+  return { paths: entries, maxBytes };
 }
 
 function parseLoop(

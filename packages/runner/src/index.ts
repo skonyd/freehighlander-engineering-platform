@@ -138,3 +138,20 @@ export {
   type MemoryVerification,
   type MemoryView,
 } from './memory.js';
+
+export {
+  DEFAULT_REPO_CONTEXT_BYTES,
+  MAX_REPO_CONTEXT_BYTES,
+  MAX_REPO_CONTEXT_PATHS,
+  MIN_REPO_CONTEXT_BYTES,
+  normalizeRepoContextPath,
+  renderRepoContextBlock,
+  sha256Hex,
+  type RepoAccessMode,
+  type RepoAccessPolicy,
+  type RepoContextFile,
+  type RepoContextOmitReason,
+  type RepoContextPort,
+  type RepoContextSelection,
+  type RepoContextSpec,
+} from './repo-context.js';

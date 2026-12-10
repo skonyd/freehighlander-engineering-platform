@@ -58,6 +58,11 @@ import {
 import type { DecisionVerification } from './approvers.js';
 import { parseChanges, type CommandAction, type WorkspacePort } from './workspace.js';
 import { renderMemoryBlock, selectMemory, type MemoryPort } from './memory.js';
+import {
+  renderRepoContextBlock,
+  type RepoAccessPolicy,
+  type RepoContextPort,
+} from './repo-context.js';
 import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
 import type { RunState } from './state-store.js';
 import {
@@ -121,6 +126,14 @@ export interface RunWorkflowOptions {
   ) => DecisionVerification;
   /** Verified shared project memory (human-signed entries); required when a node asks for `memory`. */
   readonly memory?: MemoryPort;
+  /** Read-only repository snapshots for nodes that declare `repoContext`; the harness reads, never the model. */
+  readonly repoContext?: RepoContextPort;
+  /**
+   * Operator policy: which repository access each provider may receive (`none` | `snapshot`). Providers
+   * the policy does not mention get `none`: a node that asks for repo context fails closed unless every
+   * provider that could serve its role (primary and fallbacks) is allowed `snapshot`.
+   */
+  readonly repoAccess?: RepoAccessPolicy;
   /** Side-effect port used by COMMAND nodes (workspace, commands, diff). Optional. */
   readonly workspace?: WorkspacePort;
   /** Abort to stop starting new nodes; in-flight nodes finish and the run can be resumed. */
@@ -927,6 +940,63 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     return { ok: true, block: renderMemoryBlock(selection.selected) };
   };
 
+  /**
+   * Injects a read-only repository snapshot for a MODEL node, only if the operator allows every provider
+   * that could serve the node's role. Records exactly which files (by hash) the model was shown.
+   */
+  const repoContextFor = async (
+    nodeId: string,
+    roleName: string,
+    nodeMeta: { node: { id: string; type: string } },
+  ): Promise<{ ok: true; block: string } | { ok: false; detail: string }> => {
+    const wanted = spec.repoContexts[nodeId];
+    if (!wanted) return { ok: true, block: '' };
+    if (!options.repoContext) {
+      return {
+        ok: false,
+        detail: 'repo context is requested but no repo context port is configured',
+      };
+    }
+    const role = spec.roles[roleName];
+    const providerIds =
+      role?.bindings && role.bindings.length > 0
+        ? role.bindings.map((id) => spec.bindings[id]?.provider)
+        : [undefined];
+    for (const providerId of providerIds) {
+      const definition = providerId === undefined ? undefined : spec.providers[providerId];
+      const key =
+        definition?.type === 'cli' && definition.cli ? definition.cli : (providerId ?? 'default');
+      const mode = options.repoAccess ? options.repoAccess(key) : 'none';
+      if (mode !== 'snapshot') {
+        return {
+          ok: false,
+          detail: `provider "${key}" is not allowed to receive repository context (repo-access policy: ${mode})`,
+        };
+      }
+    }
+    const selection = await options.repoContext.read({
+      paths: wanted.paths,
+      maxBytes: wanted.maxBytes,
+    });
+    await emitter.emit(
+      'context.packet.built',
+      {
+        nodeId,
+        kind: 'repo-snapshot',
+        revision: selection.revision,
+        files: selection.files.map((file) => ({
+          path: file.path,
+          sha256: file.sha256,
+          bytes: file.bytes,
+        })),
+        bytes: selection.bytes,
+        omitted: selection.omitted,
+      },
+      nodeMeta,
+    );
+    return { ok: true, block: renderRepoContextBlock(selection) };
+  };
+
   interface LoopOutcome {
     readonly ok: boolean;
     readonly state: 'PASSED' | 'FAILED' | 'HUMAN_REQUIRED';
@@ -1549,9 +1619,22 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         states = propagateWorkflowStates(workflow, states);
         return;
       }
+      const repoContext = await repoContextFor(node.id, node.role as string, nodeMeta);
+      if (!repoContext.ok) {
+        details.set(node.id, repoContext.detail);
+        set(node.id, 'FAILED');
+        await emitter.emit(
+          'node.completed',
+          { nodeId: node.id, reason: 'repo_context_unavailable' },
+          { ...nodeMeta, execution: { status: 'FAILED', failureClass: 'policy' } },
+        );
+        states = propagateWorkflowStates(workflow, states);
+        return;
+      }
       const input = [
         role.instructions,
         memory.block,
+        repoContext.block,
         ...upstream.map((entry) => `--- ${entry.id} ---\n${entry.text}`),
         `Task: ${task}`,
         outputContractPrompt(role.output ?? { type: 'text' }),

@@ -1,0 +1,21 @@
+# Operator-owned: which providers may receive read-only repository snapshots (workflow nodes ask for
+# files with `repoContext: { paths: [...] }`; they can never widen this file). Anything not listed gets
+# `default.mode`. `snapshot` = the harness reads files from the committed HEAD and puts them in the
+# prompt, so it also works for offline / isolated models that cannot reach git or the network.
+# Remote providers still need the signed egress override (--allow-remote-egress) like any other data.
+schema_version: 1
+
+default:
+  mode: none
+
+providers:
+  # key = cli registry id for `type: cli` providers, otherwise the provider id from the workflow
+  claude-code: { mode: snapshot }
+  codex: { mode: snapshot }
+
+limits:
+  maxFiles: 40
+  maxFileBytes: 65536
+
+# Added to the built-in denies (.git/, .freehighlander/, node_modules/, dist/, env files, keys):
+deny: []

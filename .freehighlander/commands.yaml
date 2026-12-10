@@ -9,19 +9,8 @@ commands:
   #   test:      { executable: npm, args: [test] }
   #   typecheck: { executable: npm, args: [run, typecheck] }
   check: { executable: git, args: [status, --short] }
-  # Pilot 1.8: the isolated worktree has no node_modules, so install first, then run the packaging tests.
-  install: { executable: npm, args: [ci, --ignore-scripts, --no-audit, --no-fund] }
-  test:
-    executable: node
-    args:
-      - --test
-      - tools/project/test/build-completeness.test.mjs
-      - tools/project/test/build-integrity.test.mjs
-      - tools/project/test/publish-safety.test.mjs
-      - tools/project/test/workspace-entrypoints.test.mjs
-      - tools/project/test/workspace-resolution.test.mjs
 
-inherited_env: [PATH, HOME]
+inherited_env: [PATH]
 
 # Identity for commits made by `commit` nodes (those also need the GIT_WRITE capability to be ACTIVE;
 # it is default-deny and enabled by you through the authority UI). Uncomment to allow commit nodes:
@@ -29,7 +18,7 @@ inherited_env: [PATH, HOME]
 
 # The most a run may change in the workspace. Violations fail the `diff` node (fail-closed).
 change_budget:
-  allowedPathPrefixes: [tools/, package.json, docs/]
+  allowedPathPrefixes: []            # empty = any path that is not forbidden
   forbiddenPathPrefixes: [.git/, .github/, .freehighlander/, node_modules/]
   maxChangedFiles: 20
   maxAddedLines: 2000

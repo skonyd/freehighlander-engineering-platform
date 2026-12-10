@@ -2,8 +2,8 @@
 # Codex writes the change in an isolated worktree, the registered install/test commands verify it,
 # and a signed human approval is required. Nothing is committed or pushed.
 #
-#   npm run fh -- run check examples/workflows/pilot-self-cli.yaml --allow-remote-egress --by demo
-#   npm run fh -- run examples/workflows/pilot-self-cli.yaml --task "<task>" --allow-remote-egress --by demo
+#   npm run fh -- run check examples/workflows/pilot-self-cli.yaml --commands .freehighlander/commands.pilot.yaml --allow-remote-egress
+#   npm run fh -- run examples/workflows/pilot-self-cli.yaml --commands .freehighlander/commands.pilot.yaml --task "<task>" --allow-remote-egress --by <approver>
 id: pilot-self-cli
 version: 1.0.0
 classification: INTERNAL
@@ -45,8 +45,10 @@ roles:
     timeoutMs: 300000
 
 nodes:
-  - { id: plan, kind: MODEL, role: planner }
-  - { id: code, kind: MODEL, role: coder }
+  # The harness reads these files from the committed HEAD and quotes them to the model (read-only snapshot;
+  # which providers may receive it is decided in .freehighlander/repo-access.yaml).
+  - { id: plan, kind: MODEL, role: planner, repoContext: { paths: [tools/project/check-entrypoints.mjs, tools/project/lib/workspace-entrypoints.mjs], maxBytes: 65536 } }
+  - { id: code, kind: MODEL, role: coder, repoContext: { paths: [tools/project/check-entrypoints.mjs], maxBytes: 65536 } }
   - { id: apply, kind: COMMAND, command: { action: apply-changes, from: code } }
   - { id: install, kind: COMMAND, command: { action: run, id: install, timeoutMs: 600000 } }
   - { id: test, kind: COMMAND, command: { action: run, id: test, timeoutMs: 600000 } }
@@ -61,6 +63,7 @@ edges:
   - { from: install, to: test }
   - { from: test, to: diff }
   - { from: diff, to: review }
+  - { from: test, to: review }
   - { from: review, to: approve }
   - { from: diff, to: approve }
   - { from: install, to: approve }

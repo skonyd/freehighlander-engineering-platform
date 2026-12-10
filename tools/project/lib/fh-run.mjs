@@ -25,6 +25,7 @@ import {
 import { cliProvider, loadCliRegistry } from './fh-cli-providers.mjs';
 import { constrainByProjectBudget, recordUsage } from './fh-project-budget.mjs';
 import { createMemoryPort } from './fh-memory.mjs';
+import { createRepoContextPort, loadRepoAccessPolicy, repoAccessFor } from './fh-repo-context.mjs';
 import {
   createLocalWorkspacePort,
   formatWorkspaceHint,
@@ -289,6 +290,7 @@ export async function executeFhRun({
     providers,
     circuitStore,
     memory: await createMemoryPort({ root }),
+    ...(await repoContextOptions({ spec, parsed, root })),
     ...(workspace ? { workspace } : {}),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
@@ -493,6 +495,7 @@ export async function executeFhResume({
     providers,
     circuitStore: await openFileCircuitStore(circuitsFile(root)),
     memory: await createMemoryPort({ root }),
+    ...(await repoContextOptions({ spec, parsed, root })),
     ...(workspace ? { workspace } : {}),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
@@ -507,6 +510,16 @@ export async function executeFhResume({
   await recordUsage({ root, spec, result });
   const databasePath = indexRun({ parsed, runtimeDir, eventsFile, env });
   return { result, databasePath, eventsFile };
+}
+
+/** Repo snapshots are wired only for workflows that ask for them; the operator policy decides who may receive them. */
+async function repoContextOptions({ spec, parsed, root }) {
+  if (Object.keys(spec.repoContexts ?? {}).length === 0) return {};
+  const policy = await loadRepoAccessPolicy(root);
+  return {
+    repoContext: createRepoContextPort({ repo: path.resolve(root, parsed.repo ?? '.'), policy }),
+    repoAccess: repoAccessFor(policy),
+  };
 }
 
 async function workspaceFor({ spec, parsed, root, env }) {

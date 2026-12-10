@@ -439,6 +439,28 @@ Claude Code with tools/skills/MCP disabled ≈ 0.4k, Antigravity ≈ 10k, Codex 
 agentically). Prefer Claude Code for short planning/review calls and spend Codex/agy calls on substantial work.
 Demos: `examples/workflows/subscription-duo.yaml`, `subscription-trio-debate.yaml`.
 
+## Repository context for MODEL nodes (snapshot access)
+
+By default a model never sees the repository: subscription CLIs run in an empty scratch directory. A MODEL
+node can ask for a **read-only snapshot** instead:
+
+```yaml
+- { id: code, kind: MODEL, role: coder, repoContext: { paths: [src/index.ts, src/lib/], maxBytes: 65536 } }
+```
+
+- The **harness** reads the files (never the model), from the committed `HEAD` of `--repo`, so the revision is
+  reproducible. It works for any provider, including offline / isolated / air-gapped models that cannot reach
+  git or the network. Paths are plain repository-relative files, or directories ending in `/` (no globs, no `..`).
+- Content is quoted as untrusted data. Binary, oversized, env/key files, `.git/`, `.freehighlander/`,
+  `node_modules/`, `dist/` and anything matching a secret pattern are left out and reported as omitted.
+- The **operator** decides who may receive it, in `.freehighlander/repo-access.yaml` (workflows cannot widen it):
+  `providers.<id>.mode: none|snapshot`, key = cli registry id for `type: cli`, else the provider id. Default is
+  `none`. A node fails closed unless every provider that could serve its role (fallbacks included) is allowed.
+  Remote providers still need the signed egress override like any other data.
+- Telemetry (`context.packet.built`, `kind: repo-snapshot`) records the revision and each file's hash and size,
+  never the content. `fh run check` reports a provider that may not receive the context.
+- Not yet: provider-run tools with their own read access to a worktree, and git-aware modes (planned).
+
 ## Project-period budget (across runs)
 
 Per-run budgets stop one run; `.freehighlander/project-budget.yaml` (operator-owned; template:
