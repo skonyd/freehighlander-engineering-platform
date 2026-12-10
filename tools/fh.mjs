@@ -51,6 +51,23 @@ if (process.argv[2] === 'run') {
       console.error('stopping after in-flight nodes (Ctrl-C again to force quit)...');
       controller.abort();
     });
+    if (parsed.command === 'check') {
+      const { executeFhCheck, formatCheck } = await import('./project/lib/fh-check.mjs');
+      const report = await executeFhCheck({ parsed, root, health: !parsed.offline });
+      console.log(parsed.json ? JSON.stringify(report, null, 2) : formatCheck(report));
+      process.exit(report.ok ? 0 : 1);
+    }
+    if (parsed.command === 'cleanup') {
+      const { executeFhCleanup, formatCleanup } = await import('./project/lib/fh-check.mjs');
+      console.log(formatCleanup(await executeFhCleanup({ parsed, root })));
+      process.exit(0);
+    }
+    if (parsed.command === 'export-patch') {
+      const { executeFhExportPatch, formatExportPatch } =
+        await import('./project/lib/fh-check.mjs');
+      console.log(formatExportPatch(await executeFhExportPatch({ parsed, root })));
+      process.exit(0);
+    }
     if (parsed.command === 'circuits') {
       console.log(formatCircuits(await executeFhCircuits({ parsed, root })));
       process.exit(0);

@@ -30,7 +30,7 @@ FH_PROVIDER_API_KEY=... npm run fh -- run <workflow> --task "..." \
 
 Uzak (makine dışı) uç noktalar `INTERNAL` veri için varsayılan olarak **reddedilir**;
 operatör bilinçli olarak `--allow-remote-egress` verebilir. `SECRET` veri uzağa hiç çıkmaz.
-Ayrıntılar: [docs/guides/FH-RUN.md](docs/guides/FH-RUN.md).
+Ayrıntılar: [docs/guides/FH-RUN.md](docs/guides/FH-RUN.md). Gerçek bir projede çoklu modelle çalışmak için: [docs/guides/PILOT.md](docs/guides/PILOT.md).
 
 ## Repo yerleşimi
 

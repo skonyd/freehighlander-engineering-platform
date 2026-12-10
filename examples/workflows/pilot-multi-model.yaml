@@ -1,0 +1,74 @@
+# Pilot template: strong hosted model plans and reviews, a cheap/local open-weight model writes the code,
+# your real test command verifies it, and you give the final signed approval. Nothing is committed.
+#
+#   1. export ANTHROPIC key:   export FH_PROVIDER_API_KEY_CLAUDE=...       (see docs/guides/PILOT.md)
+#   2. start a local server (LM Studio / Ollama / vLLM) exposing an OpenAI-compatible API
+#   3. fh approver init --id <you>      and put your real test command in .freehighlander/commands.yaml
+#   4. npm run fh -- run check examples/workflows/pilot-multi-model.yaml --repo <your repo>
+#   5. npm run fh -- run examples/workflows/pilot-multi-model.yaml --repo <your repo> --task "<what to build>"
+#
+# Adjust model names to the ones you actually have access to. INTERNAL data may leave your machine
+# for the hosted providers only with --allow-remote-egress; SECRET data never leaves.
+id: pilot-multi-model
+version: 1.0.0
+classification: INTERNAL
+riskTier: HIGH
+
+budget:
+  run: { maxModelCalls: 30, maxTokens: 400000, maxWallClockMs: 3600000 }
+  warnAt: 0.8
+
+providers:
+  claude: { type: anthropic } # key: FH_PROVIDER_API_KEY_CLAUDE
+  gemini: { type: gemini } # key: FH_PROVIDER_API_KEY_GEMINI (reviewer fallback)
+  local: { type: openai-compatible, baseUrl: 'http://127.0.0.1:1234/v1' } # LM Studio default; Ollama: :11434/v1
+
+bindings:
+  planner-claude: { provider: claude, model: claude-opus-5-5 }
+  reviewer-claude: { provider: claude, model: claude-opus-5-5 }
+  reviewer-gemini: { provider: gemini, model: gemini-2.5-pro } # placeholder id: use one you can access
+  coder-local:
+    {
+      provider: local,
+      model: qwen2.5-coder-32b-instruct,
+      pricing: { inputPerMTokUsd: 0, outputPerMTokUsd: 0 },
+    }
+
+roles:
+  planner:
+    bindings: [planner-claude]
+    instructions: >
+      Read the task and write a concise, numbered implementation plan. Name the files to change and the
+      tests that prove it works. Do not write code.
+    timeoutMs: 300000
+  coder:
+    bindings: [coder-local]
+    instructions: >
+      Implement the plan. Reply with the COMPLETE new content of every file you create or change.
+      Touch only what the plan requires.
+    output: { type: changes, repairAttempts: 2 }
+    timeoutMs: 900000
+  reviewer:
+    bindings: [reviewer-claude, reviewer-gemini]
+    instructions: >
+      You review a diff against the plan and the test output. Be strict. PASS only if the change is
+      correct, minimal and tested; FAIL with concrete reasons otherwise; NEEDS_HUMAN if you cannot judge.
+    output: { type: verdict, repairAttempts: 1 }
+    timeoutMs: 300000
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: code, kind: MODEL, role: coder }
+  - { id: apply, kind: COMMAND, command: { action: apply-changes, from: code } }
+  - { id: test, kind: COMMAND, command: { action: run, id: test, timeoutMs: 900000 } }
+  - { id: diff, kind: COMMAND, command: { action: diff } }
+  - { id: review, kind: MODEL, role: reviewer }
+  - { id: approve, kind: HUMAN }
+
+edges:
+  - { from: plan, to: code }
+  - { from: code, to: apply }
+  - { from: apply, to: test }
+  - { from: test, to: diff }
+  - { from: diff, to: review }
+  - { from: review, to: approve }

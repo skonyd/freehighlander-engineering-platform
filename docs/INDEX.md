@@ -17,6 +17,7 @@
 - [FH-KUIKA Product UX](../apps/kuika/docs/UX.md)
 - [FH-KUIKA Enterprise Identity Boundary](../apps/kuika/docs/ENTERPRISE-IDENTITY-BOUNDARY.md)
 - [fh run — çalıştırılabilir dikey dilim](guides/FH-RUN.md)
+- [Pilot kılavuzu — çoklu modelle gerçek görev](guides/PILOT.md)
 - [Arşiv: tamamlanmış planlar](archive/README.md)
 - [FH-00 Final Audit](archive/planning/FH-00-FINAL-AUDIT.md)
 - [FH-01 Implementation Plan](archive/planning/FH-01-IMPLEMENTATION-PLAN.md)

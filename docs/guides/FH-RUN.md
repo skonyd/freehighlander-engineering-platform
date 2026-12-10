@@ -26,7 +26,12 @@ npm run fh -- approver list
 npm run fh -- run decide <runId> --node <id> [--approve|--deny --by <onaylayıcı>]
 npm run fh -- run resume <runId>
 npm run fh -- run circuits [--reset <providerId>|--reset-all]
+npm run fh -- run check <workflow> [--repo <yol>] [--offline]      # ön kontrol: model çağırmaz
+npm run fh -- run export-patch <runId> [--out <dosya>]             # onaylanmış değişikliği patch olarak yazar
+npm run fh -- run cleanup <runId> [--force]                        # worktree'yi kaldırır
 ```
+
+Gerçek bir proje için adım adım: [PILOT kılavuzu](PILOT.md).
 
 | Seçenek | Anlam |
 | --- | --- |
