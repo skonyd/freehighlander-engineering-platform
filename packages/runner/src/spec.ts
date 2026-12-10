@@ -60,7 +60,7 @@ export interface RoleSpec {
 }
 
 export interface ProviderSpec {
-  readonly type: 'mock' | 'openai-compatible';
+  readonly type: 'mock' | 'openai-compatible' | 'gemini' | 'anthropic';
   readonly baseUrl?: string;
   /** mock only: simulate a provider failure kind, e.g. quota_exhausted (for offline fallback demos). */
   readonly failWith?: string;
@@ -154,12 +154,14 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     requireSafeId(name, 'provider id');
     const provider = asRecord(value, `providers.${name}`);
     const type = asString(provider.type, `providers.${name}.type`);
-    if (type !== 'mock' && type !== 'openai-compatible') {
-      throw new Error(`providers.${name}.type must be mock or openai-compatible`);
+    if (!['mock', 'openai-compatible', 'gemini', 'anthropic'].includes(type)) {
+      throw new Error(
+        `providers.${name}.type must be mock, openai-compatible, gemini or anthropic`,
+      );
     }
     if (type === 'openai-compatible') asString(provider.baseUrl, `providers.${name}.baseUrl`);
     providers[name] = {
-      type,
+      type: type as ProviderSpec['type'],
       ...(provider.baseUrl === undefined ? {} : { baseUrl: String(provider.baseUrl) }),
       ...(provider.failWith === undefined ? {} : { failWith: String(provider.failWith) }),
       ...(provider.mockVerdict === undefined

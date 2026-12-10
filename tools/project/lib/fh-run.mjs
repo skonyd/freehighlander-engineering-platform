@@ -3,7 +3,11 @@ import path from 'node:path';
 
 import { parse as parseYaml } from 'yaml';
 
-import { OpenAiCompatibleProviderAdapter } from '../../../packages/model-runtime/dist/index.js';
+import {
+  AnthropicProviderAdapter,
+  GeminiProviderAdapter,
+  OpenAiCompatibleProviderAdapter,
+} from '../../../packages/model-runtime/dist/index.js';
 import { parseDataPolicyYaml } from '../../../packages/governance/dist/index.js';
 import { SqliteTelemetryStore } from '../../../packages/persistence/dist/index.js';
 import {
@@ -378,9 +382,16 @@ async function workspaceFor({ spec, parsed, root }) {
   return createLocalWorkspacePort({ root, repoPath: parsed.repo ?? '.', registry });
 }
 
+/** Per-provider key (FH_PROVIDER_API_KEY_<ID>), falling back to the shared FH_PROVIDER_API_KEY. */
+export function providerApiKey(id, env = process.env) {
+  const specific = `FH_PROVIDER_API_KEY_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`;
+  return { name: specific, value: env[specific] ?? env.FH_PROVIDER_API_KEY };
+}
+
 export function buildNamedProviders(specs, env = process.env) {
   const providers = {};
   for (const [id, definition] of Object.entries(specs)) {
+    const key = providerApiKey(id, env);
     if (definition.type === 'mock') {
       providers[id] = {
         adapter: new MockProviderAdapter(
@@ -391,16 +402,30 @@ export function buildNamedProviders(specs, env = process.env) {
         ),
         remote: false,
       };
-    } else {
+    } else if (definition.type === 'openai-compatible') {
       const remote = !isLocalEndpoint(definition.baseUrl);
-      const apiKey =
-        env[`FH_PROVIDER_API_KEY_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`] ??
-        env.FH_PROVIDER_API_KEY;
       providers[id] = {
         adapter: new OpenAiCompatibleProviderAdapter(id, {
           baseUrl: definition.baseUrl,
           modelLocality: remote ? 'REMOTE' : 'LOCAL',
-          ...(apiKey ? { apiKey } : {}),
+          ...(key.value ? { apiKey: key.value } : {}),
+        }),
+        remote,
+      };
+    } else {
+      // gemini / anthropic: hosted APIs that always need a key
+      if (!key.value) {
+        throw new Error(
+          `provider ${id} (${definition.type}) needs an API key: set ${key.name} (or FH_PROVIDER_API_KEY)`,
+        );
+      }
+      const remote = definition.baseUrl ? !isLocalEndpoint(definition.baseUrl) : true;
+      const Adapter =
+        definition.type === 'gemini' ? GeminiProviderAdapter : AnthropicProviderAdapter;
+      providers[id] = {
+        adapter: new Adapter(id, {
+          apiKey: key.value,
+          ...(definition.baseUrl ? { baseUrl: definition.baseUrl } : {}),
         }),
         remote,
       };
