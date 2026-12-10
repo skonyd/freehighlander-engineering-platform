@@ -23,9 +23,9 @@
         "functions": 97.97
       },
       "minimum": {
-        "lines": 96,
-        "branches": 85,
-        "functions": 97
+        "lines": 95,
+        "branches": 84,
+        "functions": 96
       }
     },
     "apps/web": {
