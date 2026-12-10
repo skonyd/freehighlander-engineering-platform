@@ -32,6 +32,7 @@ export {
 } from './spec.js';
 export {
   buildNodeApprovalRequest,
+  contextBindingOf,
   evidenceHashOf,
   recordOperatorDecision,
   type NodeApprovalContext,

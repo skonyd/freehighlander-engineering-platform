@@ -504,6 +504,15 @@ FAILED node can be retried; it keeps its bindings, and the nodes blocked behind 
 Accepted outputs, human decisions and consumed budget stay as they were (a retry costs budget like any call).
 The retry is recorded once in telemetry (`policy.decision`, `kind: NODE_RETRY`) when the run resumes.
 
+### What an approval is bound to
+
+A human approval is bound to the workflow hash, the resolved binding plans, the risk tier, the reviewed
+outputs and — for workflows that use `repoContext` or `memory` — a `contextHash` over those per-node settings.
+Widening a node's `paths` or memory tags after the run started makes `resume` refuse (`contextHash`) and any
+earlier decision stale. Workflows without those settings keep exactly the request hash they always had.
+The signed egress override is still bound to the workflow hash only; what a node may read is limited by
+`repo-access.yaml` and the data policy, not by that override.
+
 ### Viewing repository access: `fh dashboard`
 
 `fh dashboard` starts the read-only dashboard (default `127.0.0.1:4310`, `FREEHIGHLANDER_PORT` to change) with a

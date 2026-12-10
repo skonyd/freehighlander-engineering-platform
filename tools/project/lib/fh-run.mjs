@@ -14,6 +14,7 @@ import {
   MockProviderAdapter,
   applyRoleOverrides,
   buildNodeApprovalRequest,
+  contextBindingOf,
   createNodeRetry,
   createRoleOverride,
   openFileCircuitStore,
@@ -428,6 +429,9 @@ function approvalRequestFor(spec, state, nodeId) {
       runId: state.runId,
       workflowHash: state.workflowHash,
       bindingPlanHashes: state.bindingPlanHashes,
+      ...(contextBindingOf(spec, state.contextHash)
+        ? { contextHash: contextBindingOf(spec, state.contextHash) }
+        : {}),
       riskTier: spec.riskTier,
       nodeId,
       upstream,

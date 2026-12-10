@@ -66,7 +66,12 @@ import {
   type RepoContextPort,
   type RepoWorkspaceHandle,
 } from './repo-context.js';
-import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
+import {
+  buildNodeApprovalRequest,
+  contextBindingOf,
+  evidenceHashOf,
+  type PendingHuman,
+} from './approval.js';
 import type { RunState } from './state-store.js';
 import {
   DEFAULT_PARALLEL_CONCURRENCY,
@@ -348,6 +353,14 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       runId,
       workflowHash: workflow.workflowHash,
       bindingPlanHashes,
+      // only workflows using repoContext/memory bind it; runs that predate the field keep their request
+      ...(() => {
+        const bound = contextBindingOf(
+          spec,
+          resume && resume.contextHash === undefined ? undefined : contextHash,
+        );
+        return bound ? { contextHash: bound } : {};
+      })(),
       riskTier: spec.riskTier,
       nodeId,
       // Predecessor outputs, plus the node's own output when it carries one (e.g. a NEEDS_HUMAN

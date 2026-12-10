@@ -333,3 +333,66 @@ test('retrying one failed node keeps everything else and is recorded once in tel
   await runWorkflow({ ...opts(sink2), resume: second.state });
   assert.equal(sink2.events.filter((e) => e.payload?.kind === 'NODE_RETRY').length, 0);
 });
+
+test('the human approval request is bound to the repoContext/memory settings only when they are used', async () => {
+  const { buildNodeApprovalRequest, contextBindingOf } = await import('../dist/approval.js');
+  const base = {
+    runId: 'run-12345678',
+    workflowHash: 'a'.repeat(64),
+    bindingPlanHashes: { b: 'c'.repeat(64) },
+    riskTier: 'HIGH',
+    nodeId: 'approve',
+    upstream: [{ id: 'diff', text: 'x' }],
+  };
+  const without = buildNodeApprovalRequest(base);
+  const one = buildNodeApprovalRequest({ ...base, contextHash: 'd'.repeat(64) });
+  const two = buildNodeApprovalRequest({ ...base, contextHash: 'e'.repeat(64) });
+  assert.notEqual(one.runSnapshotHash, two.runSnapshotHash);
+  assert.notEqual(one.runSnapshotHash, without.runSnapshotHash);
+  assert.equal(buildNodeApprovalRequest(base).runSnapshotHash, without.runSnapshotHash);
+  const hash = 'f'.repeat(64);
+  assert.equal(contextBindingOf({ repoContexts: {}, memories: {} }, hash), undefined);
+  assert.equal(contextBindingOf({ repoContexts: { n: {} }, memories: {} }, hash), hash);
+  assert.equal(contextBindingOf({ repoContexts: {}, memories: { n: {} } }, hash), hash);
+});
+
+test('a halted run that uses repoContext rejects a decision made against a request without the binding', async () => {
+  const raw = {
+    ...RAW,
+    roles: { planner: { bindings: ['plan-alpha'], instructions: 'Plan.' } },
+    nodes: [
+      { id: 'plan', kind: 'MODEL', role: 'planner', repoContext: { paths: ['src/'] } },
+      { id: 'approve', kind: 'HUMAN' },
+    ],
+    edges: [{ from: 'plan', to: 'approve' }],
+  };
+  const spec = parseRunnableWorkflow(raw);
+  const { buildNodeApprovalRequest, recordOperatorDecision } = await import('../dist/index.js');
+  const run = () => ({
+    ...options(spec),
+    repoContext: {
+      read: async () => ({ revision: 'a'.repeat(40), files: [], omitted: [], bytes: 0 }),
+    },
+    repoAccess: () => 'snapshot',
+  });
+  const halted = await runWorkflow(run());
+  assert.equal(halted.status, 'HUMAN_REQUIRED');
+  const request = buildNodeApprovalRequest({
+    runId: halted.state.runId,
+    workflowHash: halted.state.workflowHash,
+    bindingPlanHashes: halted.state.bindingPlanHashes,
+    riskTier: spec.riskTier,
+    nodeId: 'approve',
+    upstream: [{ id: 'plan', text: halted.state.outputs.plan }],
+  });
+  const decision = recordOperatorDecision(request, 'alice', 'APPROVE');
+  const resumed = await runWorkflow({
+    ...run(),
+    resume: { ...halted.state, decisions: { approve: decision } },
+  });
+  assert.equal(resumed.status, 'HUMAN_REQUIRED', 'the decision was not accepted');
+  assert.match(
+    resumed.nodes.find((n) => n.nodeId === 'approve').detail,
+    /stale evidence or invalid binding/,
+  );
+});

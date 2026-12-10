@@ -4,6 +4,7 @@ import path from 'node:path';
 
 import {
   buildNodeApprovalRequest,
+  contextBindingOf,
   readRunState,
   trustedDecisionVerifier,
 } from '../../../packages/runner/dist/index.js';
@@ -93,6 +94,9 @@ export async function executeFhVerify({ parsed, root }) {
       runId: state.runId,
       workflowHash: state.workflowHash,
       bindingPlanHashes: state.bindingPlanHashes,
+      ...(contextBindingOf(spec, state.contextHash)
+        ? { contextHash: contextBindingOf(spec, state.contextHash) }
+        : {}),
       riskTier: spec.riskTier,
       nodeId,
       upstream,

@@ -8,7 +8,7 @@ import {
   type HumanDecisionValue,
 } from '@freehighlander/governance';
 
-import type { RiskTier } from './spec.js';
+import type { RiskTier, RunnableWorkflowSpec } from './spec.js';
 
 const sha256 = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
@@ -21,10 +21,27 @@ export interface NodeApprovalContext {
   readonly runId: string;
   readonly workflowHash: string;
   readonly bindingPlanHashes: Readonly<Record<string, string>>;
+  /**
+   * Hash of the per-node repoContext/memory settings. Part of the request only when present, so
+   * requests built without it (runs that predate the field) keep their original hash.
+   */
+  readonly contextHash?: string;
   readonly riskTier: RiskTier;
   readonly nodeId: string;
   /** Outputs of the node's predecessors, i.e. exactly what the human is asked to approve. */
   readonly upstream: readonly { readonly id: string; readonly text: string }[];
+}
+
+/**
+ * The context hash an approval request must carry: only workflows that actually use repoContext or
+ * memory bind it (every other workflow keeps the request hash it always had).
+ */
+export function contextBindingOf(
+  spec: Pick<RunnableWorkflowSpec, 'repoContexts' | 'memories'>,
+  contextHash: string | undefined,
+): string | undefined {
+  const uses = Object.keys(spec.repoContexts).length > 0 || Object.keys(spec.memories).length > 0;
+  return uses ? contextHash : undefined;
 }
 
 export function evidenceHashOf(upstream: NodeApprovalContext['upstream']): string {
@@ -43,6 +60,7 @@ export function buildNodeApprovalRequest(context: NodeApprovalContext): HumanApp
       bindingPlans: Object.entries(context.bindingPlanHashes).sort(([a], [b]) =>
         a.localeCompare(b),
       ),
+      ...(context.contextHash ? { contextHash: context.contextHash } : {}),
     }),
   );
   return createHumanApprovalRequest({
