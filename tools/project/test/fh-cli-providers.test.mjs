@@ -51,6 +51,7 @@ test('invalid registries are rejected', async () => {
       /invalid env key/,
     ],
     ['schema_version: 1\nproviders:\n  a:\n    executable: x\n    locality: MOON\n', /locality/],
+    ['schema_version: 1\nproviders:\n  a:\n    executable: x\n    format: xml\n', /format must be/],
   ];
   for (const [yaml, message] of bad) {
     await assert.rejects(loadCliRegistry(await rootWith(yaml)), message);
