@@ -1,5 +1,49 @@
 # Ana Yol Haritası
 
+## Güncel öncelikler — 2026-12
+
+Ürünün asıl amacı: **farklı LLM'leri rol bazında (planlama güçlü, kodlama ucuz/yerel, test ve son onay en güçlü) karışık kullanarak gerçek yazılım geliştirmek**; roller ve modeller istenince değiştirilebilir, açık ağırlıklı modeller de kullanılabilir. Sıralama bilinçlidir: önce Hedef 1, bitince Hedef 2, en sonda opsiyonel Kuika.
+
+### Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot görevle)
+
+```text
+güçlü model: plan → ucuz/yerel model: kod değişikliği (izole worktree) → deterministik testler
+   → güçlü model: yapılandırılmış inceleme kararı → insan: son onay
+```
+
+| # | İş paketi | Ağırlık | Durum | Tamamlanma |
+| --- | --- | ---: | --- | ---: |
+| 1.1 | Orkestrasyon çekirdeği: workflow DAG, rol/binding, fallback, devre kesici, PARALLEL/AGGREGATE, insan kararı + resume, telemetri (`fh run`) | 30 | Bitti; LOOP gerekmiyor | %90 |
+| 1.2 | Sağlayıcı kapsamı: OpenAI uyumlu (yerel/açık ağırlıklı dahil) ✓; Gemini adaptörü var ama CLI'ya bağlı değil; Claude/OpenAI doğal API adaptörü yok | 5 | Kısmi | %50 |
+| 1.3 | Yapılandırılmış model çıktısı ve inceleme kararı (şema doğrulamalı PASS/FAIL + gerekçe) | 10 | Başlanmadı | %0 |
+| 1.4 | Bütçe (token/maliyet), düğüm zaman aşımı, iptal | 8 | Politikalar var, runner'a bağlı değil | %0 |
+| 1.5 | Yan etkili düğümler: izole worktree'de dosya düzenleme, Git, deterministik komut/test — control-plane yetki kapıları + sandbox politikası üzerinden | 25 | Yürütücü altyapısı var (control-plane), runner entegrasyonu yok | %10 |
+| 1.6 | "Üreten ≠ inceleyen" bağımsızlık kuralının runner'da zorlanması | 5 | Başlanmadı | %0 |
+| 1.7 | Onay bütünlüğü: imzalı karar / ayrı onay kanalı (ajan kendi çıktısını onaylayamamalı) | 7 | Başlanmadı | %0 |
+| 1.8 | Pilot görev: gerçek bir repoda uçtan uca koşu + kılavuz | 10 | Başlanmadı | %0 |
+
+**Hedef 1 toplam: ≈ %32** — ağırlıklı ortalama (0,9×30 + 0,5×5 + 0,1×25 = 32 / 100). Bu bir efor tahminidir, takvim sözü değildir.
+
+### Hedef 2 — Ortak veri ve ajanlar arası tartışma (Hedef 1 bitince)
+
+Ajanlar farklı modellerle çalışırken ortak bağlamı kullanır, kendi aralarında tartışıp uzlaşır veya anlaşmazlığı güçlü modele / insana yükseltir.
+
+| # | İş paketi | Ağırlık | Durum | Tamamlanma |
+| --- | --- | ---: | --- | ---: |
+| 2.1 | `DEBATE` düğümü: sınırlı tur, yapılandırılmış itiraz/öneri/oy, anlaşmazlık yükseltme (debate engine kütüphanesi var) | 30 | Kütüphane var, runner'a bağlı değil | %10 |
+| 2.2 | Ortak bağlam / bellek: bağlam paketleri, hash'li paylaşım, neyin paylaşılacağı politikası (prompt-injection sınırı) | 25 | Kütüphane var, bağlı değil | %10 |
+| 2.3 | `LOOP` düğümü (bütçeye bağlı, sınırlı yineleme) | 10 | Başlanmadı | %0 |
+| 2.4 | Model quorum / uzlaşı politikası (ADR-0022) entegrasyonu | 15 | Kütüphane var | %10 |
+| 2.5 | Lineage/replay: karar → kanıt → kod → test zinciri sorgulanabilir | 20 | Kütüphane var | %5 |
+
+**Hedef 2 toplam: ≈ %8** — ağırlıklı ortalama (başlanmadı; yalnızca bağlanmamış kütüphaneler var). Hedef 1.3 ve 1.4 (yapılandırılmış çıktı, bütçe) Hedef 2'nin ön koşuludur.
+
+### Sona bırakılanlar
+
+- **FH-KUIKA** (opsiyonel ürünleştirme/Studio modülü, `apps/kuika`) — iki hedef tamamlandıktan sonra, opsiyonel olarak. Çekirdek ona bağımlı değildir.
+- Kurumsal çok kiracılı kimlik, dağıtık scheduler: kapsam dışı (ADR-0023).
+
+
 ## Current status — 2026-09-25
 
 Roadmap fazları tarihsel dependency sırasını gösterir; mevcut implementation durumu ayrıca aşağıda belirtilir.
@@ -206,6 +250,8 @@ FH-KUIKA Workbench EXECUTE, connector runtime invocation and routine dispatch no
 ## Phase 11 — Optional FH-KUIKA Productization Module
 
 Detailed plan: [FH-KUIKA module roadmap](../apps/kuika/docs/ROADMAP.md).
+
+**Sıralama (2026-12):** bu faz bilinçli olarak en sona bırakılmıştır; önce Hedef 1 ve Hedef 2 (yukarıda).
 
 FH-KUIKA is an optional module that exposes existing control-plane capabilities through a coherent Studio UX. Preparation is complete through FH-KUIKA-09; authority-bearing activation slices are now eligible post-FH-20 but remain capability/policy gated. Core runtime correctness must not depend on the presence of this module:
 
