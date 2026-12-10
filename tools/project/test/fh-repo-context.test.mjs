@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -40,7 +40,15 @@ function fixture() {
   return repo;
 }
 
-const policy = { ...DEFAULT_REPO_ACCESS, limits: { maxFiles: 10, maxFileBytes: 1000 } };
+const policy = {
+  ...DEFAULT_REPO_ACCESS,
+  limits: {
+    ...DEFAULT_REPO_ACCESS.limits,
+    maxFiles: 10,
+    maxFileBytes: 1000,
+    workspaceMaxFileBytes: 1000,
+  },
+};
 
 test('reads committed HEAD files, expands directories and reports what it left out', async () => {
   const repo = fixture();
@@ -126,4 +134,60 @@ deny: [secrets.json]
     /unknown limit/,
   );
   assert.equal(repoAccessFor(DEFAULT_REPO_ACCESS)('claude-code'), 'none');
+});
+
+test('the read-only export has the filtered tree only, no .git, and is removed on release', async () => {
+  const repo = fixture();
+  try {
+    writeFileSync(path.join(repo, 'src/a.ts'), 'UNCOMMITTED\n');
+    const port = createRepoContextPort({ repo, policy });
+    const exported = await port.openReadOnlyWorkspace();
+    try {
+      assert.match(exported.revision, /^[0-9a-f]{40}$/);
+      assert.match(exported.treeHash, /^[0-9a-f]{64}$/);
+      assert.ok(existsSync(path.join(exported.dir, 'src/a.ts')));
+      assert.equal(
+        (await import('node:fs')).readFileSync(path.join(exported.dir, 'src/a.ts'), 'utf8'),
+        'export const a = 1;\n',
+        'committed content',
+      );
+      for (const left of [
+        '.git',
+        '.env',
+        'keys/server.pem',
+        '.freehighlander',
+        'node_modules',
+        'src/big.ts',
+        'src/bin.dat',
+        'src/leak.ts',
+      ]) {
+        assert.equal(
+          existsSync(path.join(exported.dir, left)),
+          false,
+          `${left} must not be exported`,
+        );
+      }
+      assert.equal(exported.files, 2);
+      assert.ok(exported.omitted >= 6);
+      if (process.platform !== 'win32') {
+        assert.equal(statSync(path.join(exported.dir, 'src/a.ts')).mode & 0o222, 0, 'read-only');
+      }
+      const again = await port.openReadOnlyWorkspace();
+      assert.equal(again.treeHash, exported.treeHash, 'same revision, same tree hash');
+      await again.release();
+    } finally {
+      await exported.release();
+    }
+    assert.equal(existsSync(exported.dir), false);
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('worktree-read is an accepted operator mode', () => {
+  const parsed = parseRepoAccessPolicy(
+    'schema_version: 1\nproviders:\n  claude-code: { mode: worktree-read }\nlimits: { workspaceMaxFiles: 3 }\n',
+  );
+  assert.equal(repoAccessFor(parsed)('claude-code'), 'worktree-read');
+  assert.equal(parsed.limits.workspaceMaxFiles, 3);
 });

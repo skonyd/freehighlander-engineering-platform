@@ -221,3 +221,35 @@ test('agy-stream-json: prompt is wrapped as NDJSON on stdin; result event gives 
     { kind: 'malformed_output' },
   );
 });
+
+test('a read-only workspace swaps in the registered profile and becomes the tool cwd', async () => {
+  const { env } = await fake(
+    `console.log(JSON.stringify({a:process.argv.slice(2),cwd:process.cwd()}));`,
+  );
+  const workspace = await mkdtemp(path.join(tmpdir(), 'fake-ws-'));
+  const adapter = new CliProviderAdapter('t', {
+    executable: 'faketool',
+    args: ['--normal'],
+    worktreeReadArgs: ['--read-only-profile'],
+    env,
+  });
+  const out = JSON.parse(
+    (await adapter.invoke({ ...request, readOnlyWorkspace: workspace })).output,
+  );
+  assert.deepEqual(out.a, ['--read-only-profile']);
+  assert.equal(
+    out.cwd.toLowerCase(),
+    (await import('node:fs')).realpathSync(workspace).toLowerCase(),
+  );
+  const plain = JSON.parse((await adapter.invoke(request)).output);
+  assert.deepEqual(plain.a, ['--normal']);
+});
+
+test('a provider without a read-only profile refuses a workspace instead of ignoring it', async () => {
+  const { env } = await fake(`console.log('x');`);
+  const adapter = new CliProviderAdapter('t', { executable: 'faketool', args: ['-p'], env });
+  await assert.rejects(
+    adapter.invoke({ ...request, readOnlyWorkspace: tmpdir() }),
+    /no worktree_read_args/,
+  );
+});

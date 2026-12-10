@@ -146,14 +146,17 @@ export {
   MIN_REPO_CONTEXT_BYTES,
   normalizeRepoContextPath,
   renderRepoContextBlock,
+  renderWorkspaceNotice,
   sha256Hex,
   type RepoAccessMode,
   type RepoAccessPolicy,
   type RepoContextFile,
+  type RepoContextKind,
   type RepoContextOmitReason,
   type RepoContextPort,
   type RepoContextSelection,
   type RepoContextSpec,
+  type RepoWorkspaceHandle,
 } from './repo-context.js';
 
 export {

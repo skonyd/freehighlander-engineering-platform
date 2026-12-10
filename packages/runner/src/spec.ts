@@ -5,6 +5,7 @@ import {
   MAX_REPO_CONTEXT_PATHS,
   MIN_REPO_CONTEXT_BYTES,
   normalizeRepoContextPath,
+  type RepoContextKind,
   type RepoContextSpec,
 } from './repo-context.js';
 import { DEFAULT_COMMAND_TIMEOUT_MS, type CommandAction } from './workspace.js';
@@ -592,11 +593,15 @@ function parseMemorySpec(raw: unknown, nodeId: string): MemorySpec {
 function parseRepoContextSpec(raw: unknown, nodeId: string): RepoContextSpec {
   const context = asRecord(raw, `nodes[${nodeId}].repoContext`);
   for (const key of Object.keys(context)) {
-    if (key !== 'paths' && key !== 'maxBytes') {
+    if (key !== 'paths' && key !== 'maxBytes' && key !== 'mode') {
       throw new Error(`nodes[${nodeId}].repoContext has unknown key "${key}"`);
     }
   }
-  const entries = asArray(context.paths, `nodes[${nodeId}].repoContext.paths`).map(
+  const mode = String(context.mode ?? 'snapshot') as RepoContextKind;
+  if (mode !== 'snapshot' && mode !== 'worktree-read') {
+    throw new Error(`nodes[${nodeId}].repoContext.mode must be snapshot or worktree-read`);
+  }
+  const entries = asArray(context.paths ?? [], `nodes[${nodeId}].repoContext.paths`).map(
     (entry, index) => {
       const value = asString(entry, `nodes[${nodeId}].repoContext.paths[${index}]`);
       try {
@@ -608,8 +613,11 @@ function parseRepoContextSpec(raw: unknown, nodeId: string): RepoContextSpec {
       }
     },
   );
-  if (entries.length < 1 || entries.length > MAX_REPO_CONTEXT_PATHS) {
-    throw new Error(`nodes[${nodeId}].repoContext.paths needs 1-${MAX_REPO_CONTEXT_PATHS} entries`);
+  const minPaths = mode === 'snapshot' ? 1 : 0;
+  if (entries.length < minPaths || entries.length > MAX_REPO_CONTEXT_PATHS) {
+    throw new Error(
+      `nodes[${nodeId}].repoContext.paths needs ${minPaths}-${MAX_REPO_CONTEXT_PATHS} entries`,
+    );
   }
   if (new Set(entries).size !== entries.length) {
     throw new Error(`nodes[${nodeId}].repoContext.paths must be distinct`);
@@ -624,7 +632,7 @@ function parseRepoContextSpec(raw: unknown, nodeId: string): RepoContextSpec {
       `nodes[${nodeId}].repoContext.maxBytes must be an integer between ${MIN_REPO_CONTEXT_BYTES} and ${MAX_REPO_CONTEXT_BYTES}`,
     );
   }
-  return { paths: entries, maxBytes };
+  return { mode, paths: entries, maxBytes };
 }
 
 function parseLoop(

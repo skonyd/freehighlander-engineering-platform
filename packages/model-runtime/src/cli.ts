@@ -21,6 +21,12 @@ export interface CliProviderOptions {
   readonly executable: string;
   /** Fixed arguments placed before the model flag. */
   readonly args?: readonly string[];
+  /**
+   * Complete replacement for `args` when the call carries a read-only workspace: the tool then runs with
+   * that directory as cwd and whatever read-only tool profile the operator registered. Absent = the
+   * provider cannot be given a workspace.
+   */
+  readonly worktreeReadArgs?: readonly string[];
   /** Flag that carries the model id (e.g. --model); omitted when the tool has no such flag. */
   readonly modelFlag?: string;
   /** Flag that receives a file path the tool writes its final answer to (e.g. codex -o). */
@@ -89,10 +95,20 @@ export class CliProviderAdapter implements ProviderAdapter {
       throw new CliProviderInvocationError('input is required', 'malformed_output');
     if (!request.model)
       throw new CliProviderInvocationError('model is required', 'malformed_output');
+    if (request.readOnlyWorkspace && !this.#options.worktreeReadArgs) {
+      throw new CliProviderInvocationError(
+        `${this.#options.executable} has no worktree_read_args in the cli registry; it cannot receive a read-only workspace`,
+        'provider_unavailable',
+      );
+    }
     const startedAt = performance.now();
     const scratch = await mkdtemp(path.join(tmpdir(), 'fh-cli-'));
     try {
-      const args = [...(this.#options.args ?? [])];
+      const args = [
+        ...(request.readOnlyWorkspace
+          ? (this.#options.worktreeReadArgs ?? [])
+          : (this.#options.args ?? [])),
+      ];
       if (this.#options.modelFlag && request.model !== 'default') {
         args.push(this.#options.modelFlag, request.model);
       }
@@ -106,7 +122,8 @@ export class CliProviderAdapter implements ProviderAdapter {
           : request.input,
         request.timeoutMs,
         this.#options.maxOutputBytes ?? 4 * 1024 * 1024,
-        scratch,
+        // The answer file always lives in the scratch dir; only the tool's cwd moves into the export.
+        request.readOnlyWorkspace ?? scratch,
       );
       if (result.code !== 0) {
         throw new CliProviderInvocationError(

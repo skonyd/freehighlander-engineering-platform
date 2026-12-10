@@ -112,7 +112,7 @@ test('without an operator allowance the node fails closed and the provider sees 
       ...(repoAccess ? { repoAccess } : {}),
     });
     assert.equal(result.status, 'FAILED');
-    assert.match(result.nodes[0].detail, /not allowed to receive repository context/);
+    assert.match(result.nodes[0].detail, /not allowed snapshot repository access/);
     assert.equal(adapter.inputs.length, 0);
   }
 });
@@ -177,4 +177,89 @@ test('repoContext requests are validated at load time', () => {
 
 test('an empty selection renders nothing', () => {
   assert.equal(renderRepoContextBlock({ ...SELECTION, files: [], omitted: [], bytes: 0 }), '');
+});
+
+const handle = () => {
+  const calls = { released: 0 };
+  return {
+    calls,
+    value: {
+      dir: '/tmp/fh-export',
+      revision: 'c'.repeat(40),
+      treeHash: 'd'.repeat(64),
+      files: 3,
+      bytes: 99,
+      omitted: 1,
+      release: async () => {
+        calls.released += 1;
+      },
+    },
+  };
+};
+
+test('worktree-read hands the provider a read-only workspace, records the tree hash and always releases it', async () => {
+  const exported = handle();
+  const seen = [];
+  const adapter = {
+    id: 'alpha',
+    capabilities: () => new Set(),
+    health: async () => ({ available: true }),
+    invoke: async (request) => {
+      seen.push(request);
+      return { output: 'done', model: request.model };
+    },
+  };
+  const options = base({ alpha: adapter });
+  const result = await runWorkflow({
+    ...options,
+    spec: parseRunnableWorkflow(workflow({ mode: 'worktree-read', paths: ['src/'] })),
+    repoContext: { read: async () => SELECTION, openReadOnlyWorkspace: async () => exported.value },
+    repoAccess: () => 'worktree-read',
+  });
+  assert.equal(result.status, 'COMPLETED');
+  assert.equal(seen[0].readOnlyWorkspace, '/tmp/fh-export');
+  assert.match(
+    seen[0].input,
+    /read-only export of the repository at cccccccccccc \(3 files, tree dddddddddddd\)/,
+  );
+  assert.match(seen[0].input, /Start with: src\//);
+  assert.doesNotMatch(seen[0].input, /=== FILE/, 'no file contents are pasted in this mode');
+  assert.equal(exported.calls.released, 1);
+  const event = options.sink.events.find((e) => e.payload.kind === 'repo-worktree');
+  assert.equal(event.payload.treeHash, 'd'.repeat(64));
+  assert.equal(event.payload.files, 3);
+});
+
+test('worktree-read needs the operator to grant worktree-read, not just snapshot', async () => {
+  const exported = handle();
+  const adapter = spy('alpha');
+  const result = await runWorkflow({
+    ...base({ alpha: adapter }),
+    spec: parseRunnableWorkflow(workflow({ mode: 'worktree-read' })),
+    repoContext: { read: async () => SELECTION, openReadOnlyWorkspace: async () => exported.value },
+    repoAccess: () => 'snapshot',
+  });
+  assert.equal(result.status, 'FAILED');
+  assert.match(result.nodes[0].detail, /not allowed worktree-read repository access/);
+  assert.equal(adapter.inputs.length, 0);
+  assert.equal(exported.calls.released, 0, 'nothing was exported');
+
+  const noExport = await runWorkflow({
+    ...base({ alpha: spy('alpha') }),
+    spec: parseRunnableWorkflow(workflow({ mode: 'worktree-read' })),
+    repoContext: { read: async () => SELECTION },
+    repoAccess: () => 'worktree-read',
+  });
+  assert.match(noExport.nodes[0].detail, /cannot export a workspace/);
+});
+
+test('a snapshot node accepts a provider that is granted worktree-read; modes are validated', () => {
+  const parsed = parseRunnableWorkflow(workflow({ mode: 'worktree-read' }));
+  assert.equal(Object.values(parsed.repoContexts)[0].mode, 'worktree-read');
+  assert.deepEqual(Object.values(parsed.repoContexts)[0].paths, []);
+  assert.throws(
+    () => parseRunnableWorkflow(workflow({ mode: 'write' })),
+    /must be snapshot or worktree-read/,
+  );
+  assert.throws(() => parseRunnableWorkflow(workflow({ paths: [] })), /needs 1-40 entries/);
 });

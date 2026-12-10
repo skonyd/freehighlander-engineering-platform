@@ -7,6 +7,9 @@ providers:
   codex:
     executable: codex
     args: [exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --color, never, --json]
+    # Read-only workspace profile (node `repoContext.mode: worktree-read`): the tool runs with the harness's
+    # filtered export of the repository as cwd. Codex's read-only sandbox lets it read but not write or reach out.
+    worktree_read_args: [exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --color, never, --json]
     format: codex-jsonl
     model_flag: --model
     output_file_flag: -o
@@ -23,6 +26,22 @@ providers:
       - json
       - --tools
       - ''
+      - --disable-slash-commands
+      - --strict-mcp-config
+      - --setting-sources
+      - ''
+      - --system-prompt
+      - You are one model in a multi-model pipeline. Follow the instructions in the prompt exactly.
+    # Read-only workspace profile: only the Read/Grep/Glob tools (no shell, no edits, no network).
+    worktree_read_args:
+      - -p
+      - --no-session-persistence
+      - --output-format
+      - json
+      - --tools
+      - Read,Grep,Glob
+      - --allowedTools
+      - Read,Grep,Glob
       - --disable-slash-commands
       - --strict-mcp-config
       - --setting-sources

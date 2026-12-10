@@ -233,6 +233,11 @@ export interface ProviderRequest {
   readonly model: string;
   readonly effort?: string;
   readonly timeoutMs: number;
+  /**
+   * Read-only export of the repository (already filtered by the harness). Only providers that declare
+   * a read-only workspace profile (CLI `worktree_read_args`) may receive it; others refuse the call.
+   */
+  readonly readOnlyWorkspace?: string;
 }
 
 export interface ProviderResponse {

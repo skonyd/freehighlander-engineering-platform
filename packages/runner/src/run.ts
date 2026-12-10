@@ -60,8 +60,10 @@ import { parseChanges, type CommandAction, type WorkspacePort } from './workspac
 import { renderMemoryBlock, selectMemory, type MemoryPort } from './memory.js';
 import {
   renderRepoContextBlock,
+  renderWorkspaceNotice,
   type RepoAccessPolicy,
   type RepoContextPort,
+  type RepoWorkspaceHandle,
 } from './repo-context.js';
 import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
 import type { RunState } from './state-store.js';
@@ -431,6 +433,8 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     readonly role: RoleSpec;
     readonly input: string;
     readonly packetKey: string;
+    /** Directory of the read-only repository export a `worktree-read` node's tools may explore. */
+    readonly readOnlyWorkspace?: string;
   }
   type RoleCallResult =
     | {
@@ -555,6 +559,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
             response = await target.adapter.invoke({
               logicalRole: call.roleName,
               input: currentInput,
+              ...(call.readOnlyWorkspace ? { readOnlyWorkspace: call.readOnlyWorkspace } : {}),
               model: attempt.model,
               ...(attempt.effort ? { effort: attempt.effort } : {}),
               timeoutMs: Math.max(
@@ -958,7 +963,9 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     nodeId: string,
     roleName: string,
     nodeMeta: { node: { id: string; type: string } },
-  ): Promise<{ ok: true; block: string } | { ok: false; detail: string }> => {
+  ): Promise<
+    { ok: true; block: string; workspace?: RepoWorkspaceHandle } | { ok: false; detail: string }
+  > => {
     const wanted = spec.repoContexts[nodeId];
     if (!wanted) return { ok: true, block: '' };
     if (!options.repoContext) {
@@ -977,12 +984,37 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       const key =
         definition?.type === 'cli' && definition.cli ? definition.cli : (providerId ?? 'default');
       const mode = options.repoAccess ? options.repoAccess(key) : 'none';
-      if (mode !== 'snapshot') {
+      const allowed = wanted.mode === 'worktree-read' ? mode === 'worktree-read' : mode !== 'none';
+      if (!allowed) {
         return {
           ok: false,
-          detail: `provider "${key}" is not allowed to receive repository context (repo-access policy: ${mode})`,
+          detail: `provider "${key}" is not allowed ${wanted.mode} repository access (repo-access policy: ${mode})`,
         };
       }
+    }
+    if (wanted.mode === 'worktree-read') {
+      if (!options.repoContext.openReadOnlyWorkspace) {
+        return {
+          ok: false,
+          detail: 'worktree-read is requested but the repo context port cannot export a workspace',
+        };
+      }
+      const workspace = await options.repoContext.openReadOnlyWorkspace();
+      await emitter.emit(
+        'context.packet.built',
+        {
+          nodeId,
+          kind: 'repo-worktree',
+          revision: workspace.revision,
+          treeHash: workspace.treeHash,
+          files: workspace.files,
+          bytes: workspace.bytes,
+          omitted: workspace.omitted,
+          focus: wanted.paths,
+        },
+        nodeMeta,
+      );
+      return { ok: true, block: renderWorkspaceNotice(workspace, wanted.paths), workspace };
     }
     const selection = await options.repoContext.read({
       paths: wanted.paths,
@@ -1652,14 +1684,20 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         .filter((part) => part.length > 0)
         .join('\n\n');
 
-      const result = await callRole({
-        nodeId: node.id,
-        nodeMeta,
-        roleName: node.role as string,
-        role,
-        input,
-        packetKey: `${runId}:${node.id}`,
-      });
+      let result: Awaited<ReturnType<typeof callRole>>;
+      try {
+        result = await callRole({
+          nodeId: node.id,
+          nodeMeta,
+          roleName: node.role as string,
+          role,
+          input,
+          packetKey: `${runId}:${node.id}`,
+          ...(repoContext.workspace ? { readOnlyWorkspace: repoContext.workspace.dir } : {}),
+        });
+      } finally {
+        await repoContext.workspace?.release();
+      }
 
       if (!result.ok) {
         details.set(node.id, result.detail);

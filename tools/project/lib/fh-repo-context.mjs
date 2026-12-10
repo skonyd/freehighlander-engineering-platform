@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 
@@ -9,13 +10,19 @@ import { sha256Hex } from '../../../packages/runner/dist/index.js';
 import { scanTextForSecrets, trackedEnvFileViolation } from './secret-scan.mjs';
 
 const execFileAsync = promisify(execFile);
-const MODES = new Set(['none', 'snapshot']);
+const MODES = new Set(['none', 'snapshot', 'worktree-read']);
 const PROVIDER_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/;
 
 export const DEFAULT_REPO_ACCESS = Object.freeze({
   defaultMode: 'none',
   providers: {},
-  limits: { maxFiles: 40, maxFileBytes: 64 * 1024 },
+  limits: {
+    maxFiles: 40,
+    maxFileBytes: 64 * 1024,
+    workspaceMaxFiles: 5000,
+    workspaceMaxFileBytes: 256 * 1024,
+    workspaceMaxBytes: 50 * 1024 * 1024,
+  },
   deny: ['.git/', '.freehighlander/', 'node_modules/', 'dist/'],
 });
 
@@ -28,7 +35,7 @@ export function parseRepoAccessPolicy(text) {
   if (doc.schema_version !== 1) throw new Error('repo-access.yaml: schema_version must be 1');
   const defaultMode = String(doc.default?.mode ?? 'none');
   if (!MODES.has(defaultMode))
-    throw new Error('repo-access.yaml: default.mode must be none|snapshot');
+    throw new Error('repo-access.yaml: default.mode must be none|snapshot|worktree-read');
   const providers = {};
   for (const [key, value] of Object.entries(doc.providers ?? {})) {
     if (!PROVIDER_KEY.test(key)) throw new Error(`repo-access.yaml: invalid provider key "${key}"`);
@@ -96,6 +103,64 @@ function isDenied(file, deny) {
  */
 export function createRepoContextPort({ repo, policy }) {
   return {
+    /**
+     * Exports the filtered committed tree into a private temp directory for a provider's own read-only
+     * tools. Same filters as snapshots (denied paths, secret patterns, binaries, size caps), so nothing
+     * the snapshot would refuse can be read this way either; no `.git`, files made read-only.
+     */
+    async openReadOnlyWorkspace() {
+      const revision = (await git(repo, ['rev-parse', '--verify', 'HEAD'])).toString('utf8').trim();
+      const tracked = (await git(repo, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']))
+        .toString('utf8')
+        .split('\0')
+        .filter(Boolean)
+        .sort();
+      const dir = await mkdtemp(path.join(tmpdir(), 'fh-repo-export-'));
+      const manifest = [];
+      let bytes = 0;
+      let omitted = 0;
+      try {
+        for (const file of tracked) {
+          if (manifest.length >= policy.limits.workspaceMaxFiles) {
+            omitted += 1;
+            continue;
+          }
+          if (isDenied(file, policy.deny)) {
+            omitted += 1;
+            continue;
+          }
+          const raw = await git(repo, ['cat-file', 'blob', `HEAD:${file}`]);
+          if (
+            raw.includes(0) ||
+            raw.length > policy.limits.workspaceMaxFileBytes ||
+            bytes + raw.length > policy.limits.workspaceMaxBytes ||
+            scanTextForSecrets(raw.toString('utf8'), file).length > 0
+          ) {
+            omitted += 1;
+            continue;
+          }
+          const target = path.join(dir, ...file.split('/'));
+          await mkdir(path.dirname(target), { recursive: true });
+          await writeFile(target, raw);
+          await chmod(target, 0o444).catch(() => undefined);
+          bytes += raw.length;
+          manifest.push(`${file}\0${sha256Hex(raw.toString('utf8'))}`);
+        }
+      } catch (error) {
+        await rm(dir, { recursive: true, force: true });
+        throw error;
+      }
+      return {
+        dir,
+        revision,
+        treeHash: sha256Hex(manifest.join('\n')),
+        files: manifest.length,
+        bytes,
+        omitted,
+        release: () => rm(dir, { recursive: true, force: true, maxRetries: 3 }),
+      };
+    },
+
     async read({ paths, maxBytes }) {
       const revision = (await git(repo, ['rev-parse', '--verify', 'HEAD'])).toString('utf8').trim();
       const tracked = (await git(repo, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']))

@@ -233,6 +233,7 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
   // repository snapshots requested by nodes: every provider that could serve the role must be allowed
   if (Object.keys(spec.repoContexts).length > 0) {
     const access = repoAccessFor(await loadRepoAccessPolicy(root));
+    const cliRegistry = await loadCliRegistry(root);
     for (const nodeId of Object.keys(spec.repoContexts)) {
       const role = spec.roles[workflow.nodes.find((node) => node.id === nodeId)?.role];
       const providerIds = role?.bindings?.length
@@ -242,10 +243,19 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
         const definition = providerId === undefined ? undefined : spec.providers[providerId];
         const key =
           definition?.type === 'cli' && definition.cli ? definition.cli : (providerId ?? 'default');
-        if (access(key) !== 'snapshot') {
+        const wantedMode = spec.repoContexts[nodeId].mode;
+        const granted = access(key);
+        if (wantedMode === 'worktree-read' ? granted !== 'worktree-read' : granted === 'none') {
           errors.push(
-            `node ${nodeId}: provider "${key}" may not receive repository context (set providers.${key}.mode: snapshot in .freehighlander/repo-access.yaml)`,
+            `node ${nodeId}: provider "${key}" may not receive ${wantedMode} repository access (set providers.${key}.mode: ${wantedMode} in .freehighlander/repo-access.yaml)`,
           );
+        } else if (wantedMode === 'worktree-read') {
+          const entry = cliRegistry[definition?.cli ?? ''];
+          if (definition?.type !== 'cli' || !entry?.worktreeReadArgs) {
+            errors.push(
+              `node ${nodeId}: provider "${key}" has no worktree_read_args profile in .freehighlander/cli-providers.yaml`,
+            );
+          }
         }
       }
     }
