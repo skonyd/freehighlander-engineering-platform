@@ -50,6 +50,7 @@ import {
   type Verdict,
 } from './output-schema.js';
 import type { DecisionVerification } from './approvers.js';
+import { parseChanges, type CommandAction, type WorkspacePort } from './workspace.js';
 import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
 import type { RunState } from './state-store.js';
 import { DEFAULT_PARALLEL_CONCURRENCY, evaluateGate, type RunnableWorkflowSpec } from './spec.js';
@@ -98,6 +99,8 @@ export interface RunWorkflowOptions {
     request: HumanApprovalRequest,
     decision: HumanDecision,
   ) => DecisionVerification;
+  /** Side-effect port used by COMMAND nodes (workspace, commands, diff). Optional. */
+  readonly workspace?: WorkspacePort;
   /** Abort to stop starting new nodes; in-flight nodes finish and the run can be resumed. */
   readonly signal?: AbortSignal;
   /** Wall clock in ms for circuit decisions (injectable for tests). */
@@ -219,6 +222,13 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     }
   }
 
+  let workspaceRef: unknown = resume?.workspace;
+  let workspaceReady = false;
+  const ensureWorkspace = async (port: WorkspacePort): Promise<void> => {
+    if (workspaceReady) return;
+    workspaceRef = await port.ensure(runId, workspaceRef);
+    workspaceReady = true;
+  };
   const ledger = new BudgetLedger(spec.budget, options.nowMs ?? Date.now, resume?.budget);
   const circuitStore = options.circuitStore ?? new InMemoryCircuitStore();
   const nowMs = options.nowMs ?? Date.now;
@@ -371,6 +381,133 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         'human.required',
         { nodeId: node.id, requestHash: request.requestHash, evidenceHash: request.evidenceHash },
         nodeMeta,
+      );
+      states = propagateWorkflowStates(workflow, states);
+      return;
+    }
+
+    if (node.kind === 'COMMAND') {
+      const command = spec.commands[node.id] as CommandAction;
+      set(node.id, 'RUNNING');
+      await emitter.emit('node.started', { nodeId: node.id }, nodeMeta);
+      await emitter.emit(
+        'tool.call.started',
+        {
+          nodeId: node.id,
+          action: command.action,
+          ...(command.action === 'run' ? { commandId: command.id } : {}),
+        },
+        nodeMeta,
+      );
+      const startedAt = Date.now();
+      const outcome: { ok: boolean; detail: string; output?: string; exitCode?: number } =
+        await (async () => {
+          const port = options.workspace;
+          if (!port) return { ok: false, detail: 'no workspace is configured for COMMAND nodes' };
+          try {
+            if (command.action === 'run') {
+              const remaining = ledger.remainingWallClockMs();
+              if (remaining !== undefined && remaining <= 0) {
+                return { ok: false, detail: 'budget exhausted: run wallClockMs' };
+              }
+              await ensureWorkspace(port);
+              const result = await port.runCommand(
+                command.id,
+                Math.max(1, Math.min(command.timeoutMs, remaining ?? Number.POSITIVE_INFINITY)),
+              );
+              const ok = result.exitCode === 0 && !result.timedOut;
+              return {
+                ok,
+                exitCode: result.exitCode,
+                detail: result.timedOut
+                  ? `command ${result.commandId} timed out`
+                  : `command ${result.commandId} exited ${result.exitCode}`,
+                output: JSON.stringify(result, null, 2),
+              };
+            }
+            if (command.action === 'apply-changes') {
+              const parsed = parseChanges(outputs.get(command.from) ?? '');
+              if (!parsed.ok)
+                return { ok: false, detail: `invalid change set: ${parsed.errors.join('; ')}` };
+              await ensureWorkspace(port);
+              const written = await port.applyChanges(parsed.files);
+              return {
+                ok: true,
+                detail: `applied ${written.length} file(s)`,
+                output: JSON.stringify({ summary: parsed.summary, written }, null, 2),
+              };
+            }
+            await ensureWorkspace(port);
+            const snapshot = await port.diff();
+            const header = [
+              `diff ${snapshot.diffHash}`,
+              ...snapshot.manifest.map(
+                (entry) => `${entry.path} (+${entry.additions}/-${entry.deletions})`,
+              ),
+            ].join('\n');
+            const output = `${header}\n\n${snapshot.diff}`;
+            if (snapshot.budgetViolations.length > 0) {
+              return {
+                ok: false,
+                detail: `change budget violated: ${snapshot.budgetViolations.join(', ')}`,
+                output,
+              };
+            }
+            if (snapshot.manifest.length === 0)
+              return { ok: false, detail: 'no changes were produced', output };
+            return { ok: true, detail: `${snapshot.manifest.length} file(s) changed`, output };
+          } catch (error) {
+            return {
+              ok: false,
+              detail: `workspace error: ${(error as Error).message.slice(0, 200)}`,
+            };
+          }
+        })();
+
+      let outputHash: string | undefined;
+      if (outcome.output !== undefined) {
+        outputHash = sha256(outcome.output);
+        let artifactPath: string | undefined;
+        if (options.artifactDir) {
+          const directory = path.join(options.artifactDir, runId);
+          await mkdir(directory, { recursive: true });
+          artifactPath = path.join(directory, `${node.id}.md`);
+          await writeFile(artifactPath, outcome.output, { encoding: 'utf8', mode: 0o600 });
+        }
+        outputs.set(node.id, outcome.output);
+        artifacts.set(node.id, {
+          hash: outputHash,
+          ...(artifactPath ? { path: artifactPath } : {}),
+        });
+        await emitter.emit(
+          'artifact.created',
+          { nodeId: node.id, outputHash, bytes: Buffer.byteLength(outcome.output) },
+          { ...nodeMeta, artifactIds: [outputHash] },
+        );
+      }
+      details.set(node.id, outcome.detail);
+      await emitter.emit(
+        'tool.call.completed',
+        {
+          nodeId: node.id,
+          action: command.action,
+          ok: outcome.ok,
+          ...(outcome.exitCode === undefined ? {} : { exitCode: outcome.exitCode }),
+          ...(outputHash ? { outputHash } : {}),
+        },
+        {
+          ...nodeMeta,
+          execution: {
+            status: outcome.ok ? 'SUCCEEDED' : 'FAILED',
+            durationMs: Date.now() - startedAt,
+          },
+        },
+      );
+      set(node.id, outcome.ok ? 'PASSED' : 'FAILED');
+      await emitter.emit(
+        'node.completed',
+        { nodeId: node.id },
+        { ...nodeMeta, execution: { status: outcome.ok ? 'PASSED' : 'FAILED' } },
       );
       states = propagateWorkflowStates(workflow, states);
       return;
@@ -849,6 +986,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     pendingHuman: Object.fromEntries(pendingHuman),
     decisions,
     budget: ledger.snapshot(),
+    ...(workspaceReady
+      ? { workspace: workspaceRef }
+      : resume?.workspace !== undefined
+        ? { workspace: resume.workspace }
+        : {}),
   };
 
   return {

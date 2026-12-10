@@ -19,6 +19,11 @@ import {
   writeRunState,
 } from '../../../packages/runner/dist/index.js';
 import {
+  createLocalWorkspacePort,
+  formatWorkspaceHint,
+  loadCommandRegistry,
+} from './fh-workspace.mjs';
+import {
   approverHome,
   loadKey,
   loadTrust,
@@ -36,6 +41,8 @@ options:
   --provider mock|openai-compatible   default: mock (offline, deterministic)
   --base-url <url>                    required for openai-compatible
   --db <path>                         default: .freehighlander/runtime/freehighlander.sqlite
+  --repo <path>                       git repository COMMAND nodes work on (default: this repository)
+  --commands <file>                   operator command registry (default: .freehighlander/commands.yaml)
   --allow-remote-egress               operator approval for INTERNAL data leaving this machine
   --json                              print the full result as JSON
 
@@ -54,7 +61,9 @@ export function parseFhRunArgs(argv) {
       options.json = true;
     } else if (arg === '--allow-remote-egress') {
       options.allowRemoteEgress = true;
-    } else if (['--task', '--provider', '--base-url', '--db'].includes(arg)) {
+    } else if (
+      ['--task', '--provider', '--base-url', '--db', '--repo', '--commands'].includes(arg)
+    ) {
       const value = argv[(index += 1)];
       if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
       options[arg.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
@@ -107,7 +116,9 @@ function parseSubcommand(argv) {
       parsed.json = true;
     } else if (arg === '--allow-remote-egress') {
       parsed.allowRemoteEgress = true;
-    } else if (['--node', '--by', '--provider', '--base-url', '--db'].includes(arg)) {
+    } else if (
+      ['--node', '--by', '--provider', '--base-url', '--db', '--repo', '--commands'].includes(arg)
+    ) {
       const value = rest[(index += 1)];
       if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
       parsed[arg.slice(2).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = value;
@@ -153,6 +164,7 @@ export async function executeFhRun({ parsed, root, env = process.env, now, signa
   }
 
   const providers = buildNamedProviders(spec.providers, env);
+  const workspace = await workspaceFor({ spec, parsed, root });
   const circuitStore = await openFileCircuitStore(circuitsFile(root));
 
   const eventsFile = path.join(runtimeDir, 'events.jsonl');
@@ -162,6 +174,7 @@ export async function executeFhRun({ parsed, root, env = process.env, now, signa
     provider,
     providers,
     circuitStore,
+    ...(workspace ? { workspace } : {}),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
     remote,
@@ -321,6 +334,7 @@ export async function executeFhResume({ parsed, root, env = process.env, signal 
   const state = await readRunState(runsDirectory(root), parsed.runId);
   const { spec, dataPolicy } = await loadContext(root, state);
   const providers = buildNamedProviders(spec.providers, env);
+  const workspace = await workspaceFor({ spec, parsed, root });
   const runtimeDir = path.join(root, '.freehighlander', 'runtime');
 
   let provider = new MockProviderAdapter();
@@ -341,6 +355,7 @@ export async function executeFhResume({ parsed, root, env = process.env, signal 
     provider,
     providers,
     circuitStore: await openFileCircuitStore(circuitsFile(root)),
+    ...(workspace ? { workspace } : {}),
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
     remote,
@@ -355,12 +370,25 @@ export async function executeFhResume({ parsed, root, env = process.env, signal 
   return { result, databasePath, eventsFile };
 }
 
+async function workspaceFor({ spec, parsed, root }) {
+  if (Object.keys(spec.commands).length === 0) return undefined;
+  const registry = await loadCommandRegistry(
+    path.resolve(root, parsed.commands ?? path.join('.freehighlander', 'commands.yaml')),
+  );
+  return createLocalWorkspacePort({ root, repoPath: parsed.repo ?? '.', registry });
+}
+
 export function buildNamedProviders(specs, env = process.env) {
   const providers = {};
   for (const [id, definition] of Object.entries(specs)) {
     if (definition.type === 'mock') {
       providers[id] = {
-        adapter: new MockProviderAdapter(id, definition.failWith, definition.mockVerdict),
+        adapter: new MockProviderAdapter(
+          id,
+          definition.failWith,
+          definition.mockVerdict,
+          definition.mockJson,
+        ),
         remote: false,
       };
     } else {
@@ -399,6 +427,8 @@ export function formatRunSummary({ result, databasePath }) {
       `budget:  calls=${budget.calls} tokens=${budget.tokens} cost=$${budget.costUsd} elapsed=${Math.round(budget.elapsedMs / 1000)}s`,
     );
   }
+  const workspaceHint = formatWorkspaceHint(result.state);
+  if (workspaceHint) lines.push(workspaceHint);
   if (result.status === 'CANCELLED') {
     lines.push(`cancelled: continue with  npm run fh -- run resume ${result.runId}`);
   }

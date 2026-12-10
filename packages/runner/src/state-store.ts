@@ -21,6 +21,8 @@ export interface RunState {
   readonly decisions: Readonly<Record<string, HumanDecision>>;
   /** Consumed budget; persisted so `resume` cannot reset limits. */
   readonly budget?: BudgetLedgerSnapshot;
+  /** Opaque workspace reference (e.g. worktree descriptor) so `resume` can re-attach. */
+  readonly workspace?: unknown;
 }
 
 const RUN_ID = /^[A-Za-z0-9][A-Za-z0-9-]{7,63}$/;

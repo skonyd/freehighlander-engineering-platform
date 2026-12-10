@@ -1,3 +1,4 @@
+import { DEFAULT_COMMAND_TIMEOUT_MS, type CommandAction } from './workspace.js';
 import { DEFAULT_WARN_AT, type BudgetLimits, type BudgetSpec, type Pricing } from './budget.js';
 import {
   DEFAULT_REPAIR_ATTEMPTS,
@@ -57,6 +58,8 @@ export interface ProviderSpec {
   readonly baseUrl?: string;
   /** mock only: simulate a provider failure kind, e.g. quota_exhausted (for offline fallback demos). */
   readonly failWith?: string;
+  /** mock only: JSON returned for `json`/`changes` roles (default: a minimal valid sample). */
+  readonly mockJson?: unknown;
   /** mock only: verdict returned for `verdict` roles (default PASS). */
   readonly mockVerdict?: VerdictValue;
 }
@@ -76,6 +79,7 @@ export interface RunnableWorkflowSpec {
   readonly circuitBreaker: CircuitBreakerSpec;
   readonly parallel: Readonly<Record<string, ParallelSpec>>;
   readonly budget: BudgetSpec;
+  readonly commands: Readonly<Record<string, CommandAction>>;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
   readonly bindings: Readonly<Record<string, BindingSpec>>;
   readonly roles: Readonly<Record<string, RoleSpec>>;
@@ -103,11 +107,13 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
 
   const gates: Record<string, GateSpec> = {};
   const parallel: Record<string, ParallelSpec> = {};
+  const commands: Record<string, CommandAction> = {};
   const nodes = nodesRaw.map((entry, index) => {
     const node = asRecord(entry, `nodes[${index}]`);
     const id = asString(node.id, `nodes[${index}].id`);
     const kind = asString(node.kind, `nodes[${id}].kind`) as WorkflowNodeKind;
     if (node.gate !== undefined) gates[id] = parseGate(node.gate, id);
+    if (kind === 'COMMAND') commands[id] = parseCommand(node.command, id);
     if (kind === 'PARALLEL') {
       const maxConcurrency = Number(node.maxConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY);
       if (
@@ -152,6 +158,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
       ...(provider.mockVerdict === undefined
         ? {}
         : { mockVerdict: parseMockVerdict(provider.mockVerdict, name) }),
+      ...(provider.mockJson === undefined ? {} : { mockJson: provider.mockJson }),
     };
   }
 
@@ -239,6 +246,36 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     }
   }
 
+  const scopeOf = new Set<string>();
+  for (const fork of nodes.filter((node) => node.kind === 'PARALLEL')) {
+    const queue = edges.filter((edge) => edge.from === fork.id).map((edge) => edge.to);
+    while (queue.length > 0) {
+      const id = queue.shift() as string;
+      if (scopeOf.has(id) || nodes.find((node) => node.id === id)?.kind === 'AGGREGATE') continue;
+      scopeOf.add(id);
+      queue.push(...edges.filter((edge) => edge.from === id).map((edge) => edge.to));
+    }
+  }
+  for (const [id, command] of Object.entries(commands)) {
+    if (scopeOf.has(id)) {
+      throw new Error(
+        `COMMAND node ${id} must not run inside a PARALLEL scope (workspace effects are sequential)`,
+      );
+    }
+    if (command.action === 'apply-changes') {
+      const source = nodes.find((node) => node.id === command.from);
+      if (!source || !edges.some((edge) => edge.from === command.from && edge.to === id)) {
+        throw new Error(`COMMAND node ${id} apply-changes.from must be a direct predecessor`);
+      }
+      const sourceRole = source.role ? roles[source.role] : undefined;
+      if (source.kind !== 'MODEL' || sourceRole?.output?.type !== 'changes') {
+        throw new Error(
+          `COMMAND node ${id} apply-changes.from must be a MODEL node whose role outputs "changes"`,
+        );
+      }
+    }
+  }
+
   const classification = String(doc.classification ?? 'INTERNAL');
   if (!classifications.has(classification)) {
     throw new Error(`classification must be one of ${[...classifications].join(', ')}`);
@@ -275,6 +312,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     circuitBreaker,
     parallel,
     budget,
+    commands,
     providers,
     bindings,
     roles,
@@ -297,6 +335,29 @@ export function evaluateGate(gate: GateSpec, input: string): { passed: boolean; 
         ? { passed: true, reason: 'pattern matched' }
         : { passed: false, reason: 'pattern did not match' };
   }
+}
+
+const COMMAND_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+
+function parseCommand(raw: unknown, nodeId: string): CommandAction {
+  if (raw === undefined) throw new Error(`COMMAND node ${nodeId} requires a command spec`);
+  const command = asRecord(raw, `nodes[${nodeId}].command`);
+  const action = asString(command.action, `nodes[${nodeId}].command.action`);
+  if (action === 'diff') return { action };
+  if (action === 'apply-changes') {
+    return { action, from: asString(command.from, `nodes[${nodeId}].command.from`) };
+  }
+  if (action === 'run') {
+    const id = asString(command.id, `nodes[${nodeId}].command.id`);
+    if (!COMMAND_ID.test(id)) {
+      throw new Error(
+        `nodes[${nodeId}].command.id must be a registered command id (lowercase, digits, "-")`,
+      );
+    }
+    const timeoutMs = Number(command.timeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS);
+    return { action, id, timeoutMs: parseTimeout(timeoutMs, `nodes[${nodeId}].command.timeoutMs`) };
+  }
+  throw new Error(`nodes[${nodeId}].command.action must be apply-changes, run or diff`);
 }
 
 function parsePricing(raw: unknown, label: string): Pricing {
@@ -406,7 +467,7 @@ function parseOutputSpec(raw: unknown, role: string): OutputSpec {
     return attempts;
   };
   if (type === 'text') return { type };
-  if (type === 'verdict') return { type, repairAttempts: repair() };
+  if (type === 'verdict' || type === 'changes') return { type, repairAttempts: repair() };
   if (type === 'json') {
     return {
       type,
@@ -414,7 +475,7 @@ function parseOutputSpec(raw: unknown, role: string): OutputSpec {
       repairAttempts: repair(),
     };
   }
-  throw new Error(`roles.${role}.output.type must be text, verdict or json`);
+  throw new Error(`roles.${role}.output.type must be text, verdict, changes or json`);
 }
 
 function parseGate(raw: unknown, nodeId: string): GateSpec {

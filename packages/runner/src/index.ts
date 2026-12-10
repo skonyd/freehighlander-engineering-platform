@@ -83,3 +83,16 @@ export {
   type TrustVerification,
   type TrustedApprover,
 } from './approvers.js';
+export { CHANGES_SCHEMA, MAX_CHANGE_FILES, MAX_CHANGE_FILE_BYTES } from './output-schema.js';
+export {
+  DEFAULT_COMMAND_TIMEOUT_MS,
+  parseChanges,
+  validateChangePath,
+  type ChangeFile,
+  type CommandAction,
+  type CommandResult,
+  type ParsedChanges,
+  type WorkspaceDiff,
+  type WorkspacePort,
+  type WriteReceipt,
+} from './workspace.js';
