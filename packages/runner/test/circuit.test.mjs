@@ -209,3 +209,34 @@ test('circuitBreaker config is validated and defaults apply', () => {
     /openDurationMs/,
   );
 });
+
+test('concurrent saves from parallel branches never lose or corrupt circuit state', async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'fh-circuits-race-'));
+  try {
+    const file = path.join(dir, 'circuits.json');
+    const store = await openFileCircuitStore(file);
+    const ids = Array.from({ length: 24 }, (_, index) => `provider-${index}`);
+    await Promise.all(
+      ids.map((id) => store.save(id, { state: 'CLOSED', consecutiveAvailabilityFailures: 0 })),
+    );
+    const reopened = await openFileCircuitStore(file);
+    assert.deepEqual(Object.keys(reopened.all()).sort(), [...ids].sort());
+    // a failed write rejects its own caller but does not poison later writes through the same store
+    const blockedDir = path.join(dir, 'blocked');
+    const resilient = await openFileCircuitStore(path.join(blockedDir, 'circuits.json'));
+    await writeFile(blockedDir, 'a file where the directory should be', 'utf8');
+    await assert.rejects(
+      resilient.save('a-provider', { state: 'CLOSED', consecutiveAvailabilityFailures: 0 }),
+    );
+    await assert.rejects(
+      resilient.save('b-provider', { state: 'CLOSED', consecutiveAvailabilityFailures: 0 }),
+    );
+    await rm(blockedDir);
+    await resilient.save('c-provider', { state: 'CLOSED', consecutiveAvailabilityFailures: 0 });
+    assert.ok(
+      'c-provider' in (await openFileCircuitStore(path.join(blockedDir, 'circuits.json'))).all(),
+    );
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
