@@ -933,3 +933,42 @@ edges: []
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('fh run executes the debate example offline and escalates an unresolved debate to a human', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-debate-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const example = path.join(repo, 'examples', 'workflows', 'design-debate.yaml');
+    const agreed = await executeFhRun({
+      parsed: parseFhRunArgs([example, '--task', 'Move sessions to Redis']),
+      root,
+      env: {},
+    });
+    assert.equal(agreed.result.status, 'COMPLETED');
+    assert.equal(JSON.parse(agreed.result.state.outputs.decide).status, 'CONSENSUS');
+
+    const split = path.join(root, 'split.yaml');
+    await writeFile(
+      split,
+      (await readFile(example, 'utf8')).replace(
+        /(model-b: \{ type: mock, mockJson: \{ position:) approve/,
+        '$1 revise',
+      ),
+      'utf8',
+    );
+    const escalated = await executeFhRun({
+      parsed: parseFhRunArgs([split, '--task', 'Move sessions to Redis']),
+      root,
+      env: {},
+    });
+    assert.equal(escalated.result.status, 'HUMAN_REQUIRED');
+    assert.equal(JSON.parse(escalated.result.state.outputs.decide).status, 'ESCALATED');
+    assert.match(formatRunSummary(escalated), /review:  npm run fh -- run decide .* --node decide/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

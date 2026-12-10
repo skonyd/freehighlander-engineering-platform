@@ -130,8 +130,8 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [x] 1.7 Onay bütünlüğü (parola korumalı imzalı karar + güven zinciri + kökün git HEAD'e sabitlenmesi; imzalı override/iptal sonraya)
 - [~] 1.8 Pilot görev + kılavuz (hazırlık bitti: `fh run check`, `docs/guides/PILOT.md`, şablon; gerçek koşu operatörde)
 
-## Hedef 2 — Ortak veri ve ajanlar arası tartışma (Hedef 1'den sonra) — ≈ %8
+## Hedef 2 — Ortak veri ve ajanlar arası tartışma (Hedef 1'den sonra) — ≈ %34
 
-- [ ] 2.1 DEBATE düğümü - [ ] 2.2 Ortak bağlam/bellek - [ ] 2.3 LOOP - [ ] 2.4 Model quorum - [ ] 2.5 Lineage/replay
+- [x] 2.1 DEBATE düğümü (bağımsız tur 0, unanimous/majority/adjudicator, insana yükseltme) - [ ] 2.2 Ortak bağlam/bellek - [ ] 2.3 LOOP - [ ] 2.4 Model quorum - [ ] 2.5 Lineage/replay
 
 FH-KUIKA bu iki hedeften sonra, opsiyonel olarak ele alınır.

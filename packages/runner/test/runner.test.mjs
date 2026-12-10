@@ -118,7 +118,7 @@ test('HUMAN node halts the run without granting authority', async () => {
 test('unsupported node kinds block instead of silently passing', async () => {
   const spec = raw({
     nodes: [
-      { id: 'p', kind: 'DEBATE' },
+      { id: 'p', kind: 'CONDITION' },
       { id: 'a', kind: 'MODEL', role: 'writer' },
     ],
     edges: [{ from: 'p', to: 'a' }],
