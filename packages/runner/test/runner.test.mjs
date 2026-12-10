@@ -389,7 +389,7 @@ test('binding configuration errors are rejected before any model call', async ()
   );
   assert.throws(
     () => parseRunnableWorkflow(bindingSpec({ providers: { prov1: { type: 'x' } } })),
-    /mock or openai-compatible/,
+    /mock, openai-compatible, gemini or anthropic/,
   );
   assert.throws(
     () =>

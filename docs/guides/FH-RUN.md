@@ -57,6 +57,24 @@ edges:
 Desteklenen düğüm türleri: `MODEL`, `GATE`, `HUMAN`, `PARALLEL`, `AGGREGATE`. Diğer türler (`LOOP`, `DEBATE`, ...)
 şimdilik **BLOCKED** olur ve nedeni raporlanır — sessizce geçilmez.
 
+## Sağlayıcı türleri
+
+`providers.<id>.type`:
+
+| Tür | Kullanım | Anahtar |
+| --- | --- | --- |
+| `mock` | çevrimdışı demo/test (hata, karar ve JSON simülasyonu) | yok |
+| `openai-compatible` | LM Studio, Ollama, vLLM, OpenRouter, LiteLLM, OpenAI… (`baseUrl` zorunlu) | isteğe bağlı |
+| `gemini` | Google Gemini API (`baseUrl` isteğe bağlı) | **zorunlu** |
+| `anthropic` | Anthropic Messages API (Claude), `baseUrl` ile proxy verilebilir | **zorunlu** |
+
+Anahtar yalnızca ortam değişkeninden okunur: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (büyük harf, harf/rakam dışı
+karakterler `_`), yoksa `FH_PROVIDER_API_KEY`. Anahtar eksikse run başlamadan açık bir hata verilir. Barındırılan
+sağlayıcılar (`baseUrl` yoksa ya da yerel olmayan bir uç) **uzak** sayılır: `INTERNAL` veri için egress onayı
+(`--allow-remote-egress`) gerekir, `SECRET` veri asla gönderilmez. Anthropic bağdaştırıcısı metin girdi/çıktı
+içindir, çıktı üst sınırı `maxOutputTokens` (varsayılan 8192) ile verilir ve istek hataları (400/404/422)
+`malformed_output` sayılır — yani fallback zincirini **ilerletmez**; kredi/kota bitmesi `quota_exhausted` olur.
+
 ## Sağlayıcı bağlamaları ve fallback
 
 Roller doğrudan `model` yerine sıralı `bindings` listesi kullanabilir. Sağlayıcılar ve bağlamalar

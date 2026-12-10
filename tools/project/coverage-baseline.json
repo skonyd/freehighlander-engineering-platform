@@ -126,14 +126,14 @@
     },
     "packages/model-runtime": {
       "observed": {
-        "lines": 87.41,
-        "branches": 75.3,
-        "functions": 94.34
+        "lines": 92.92,
+        "branches": 84.95,
+        "functions": 97.94
       },
       "minimum": {
-        "lines": 87,
-        "branches": 75,
-        "functions": 94
+        "lines": 92,
+        "branches": 84,
+        "functions": 97
       }
     },
     "packages/operations": {

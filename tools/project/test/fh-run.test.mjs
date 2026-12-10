@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { executeApproverInit, parseApproverArgs } from '../lib/fh-approver.mjs';
 import {
   buildNamedProviders,
+  providerApiKey,
   executeFhCircuits,
   executeFhDecide,
   executeFhResume,
@@ -647,4 +648,26 @@ test('approver argument parsing', () => {
   assert.throws(() => parseApproverArgs(['init', '--id', 'x', '--wat', 'y']), /unknown option/);
   assert.throws(() => parseApproverArgs(['init', '--id', '../x']), /approver id/);
   assert.equal(parseApproverArgs(['init', '--id', 'ab', '--sponsor', 'cd']).sponsor, 'cd');
+});
+
+test('hosted providers need an API key and are treated as remote', () => {
+  const specs = {
+    'gemini-main': { type: 'gemini' },
+    claude: { type: 'anthropic' },
+    proxied: { type: 'anthropic', baseUrl: 'http://127.0.0.1:9999' },
+  };
+  assert.throws(
+    () => buildNamedProviders(specs, {}),
+    /gemini-main \(gemini\) needs an API key: set FH_PROVIDER_API_KEY_GEMINI_MAIN/,
+  );
+  const env = { FH_PROVIDER_API_KEY: 'shared', FH_PROVIDER_API_KEY_CLAUDE: 'own' };
+  const providers = buildNamedProviders(specs, env);
+  assert.equal(providers['gemini-main'].remote, true);
+  assert.equal(providers.claude.remote, true);
+  assert.equal(providers.proxied.remote, false, 'a local proxy endpoint is not remote');
+  assert.equal(providers.claude.adapter.id, 'claude');
+  assert.deepEqual(providerApiKey('my.prov-1', { FH_PROVIDER_API_KEY_MY_PROV_1: 'k' }), {
+    name: 'FH_PROVIDER_API_KEY_MY_PROV_1',
+    value: 'k',
+  });
 });

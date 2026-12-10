@@ -172,6 +172,11 @@ export {
 
 export { OpenAiCompatibleProviderAdapter, ProviderInvocationError } from './openai-compatible.js';
 export {
+  AnthropicProviderAdapter,
+  AnthropicProviderInvocationError,
+  type AnthropicProviderOptions,
+} from './anthropic.js';
+export {
   measureMonotonicDuration,
   monotonicDurationCanGrantAuthority,
   wallClockCanAffectMonotonicDuration,
