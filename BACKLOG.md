@@ -119,12 +119,12 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`
 
-## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %42
+## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %49
 
 - [x] 1.1 Orkestrasyon çekirdeği (`fh run`)
 - [ ] 1.2 Sağlayıcılar: Gemini'yi CLI'ya bağla; Claude/OpenAI doğal adaptörü veya geçit dokümanı
 - [x] 1.3 Yapılandırılmış model çıktısı + inceleme kararı (şema doğrulamalı)
-- [ ] 1.4 Bütçe / zaman aşımı / iptal
+- [x] 1.4 Bütçe / zaman aşımı / iptal (run + rol kapsamı)
 - [ ] 1.5 Yan etkili düğümler (worktree dosya düzenleme, Git, komut/test) — control-plane kapıları üzerinden
 - [ ] 1.6 "Üreten ≠ inceleyen" bağımsızlık kuralı
 - [ ] 1.7 Onay bütünlüğü (imzalı karar / ayrı kanal)

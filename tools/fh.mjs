@@ -18,6 +18,13 @@ if (process.argv[2] === 'run') {
     const { findRepoRoot } = await import('./project/lib/state.mjs');
     const parsed = parseFhRunArgs(process.argv.slice(3));
     const root = await findRepoRoot();
+    // First Ctrl-C: stop starting new nodes, let in-flight ones finish, keep the run resumable.
+    const controller = new AbortController();
+    process.on('SIGINT', () => {
+      if (controller.signal.aborted) process.exit(130);
+      console.error('stopping after in-flight nodes (Ctrl-C again to force quit)...');
+      controller.abort();
+    });
     if (parsed.command === 'circuits') {
       console.log(formatCircuits(await executeFhCircuits({ parsed, root })));
       process.exit(0);
@@ -29,8 +36,8 @@ if (process.argv[2] === 'run') {
     }
     const outcome =
       parsed.command === 'resume'
-        ? await executeFhResume({ parsed, root })
-        : await executeFhRun({ parsed, root });
+        ? await executeFhResume({ parsed, root, signal: controller.signal })
+        : await executeFhRun({ parsed, root, signal: controller.signal });
     console.log(parsed.json ? JSON.stringify(outcome.result, null, 2) : formatRunSummary(outcome));
     process.exit(runExitCode(outcome.result.status));
   } catch (error) {

@@ -1,3 +1,4 @@
+import { DEFAULT_WARN_AT, type BudgetLimits, type BudgetSpec, type Pricing } from './budget.js';
 import {
   DEFAULT_REPAIR_ATTEMPTS,
   MAX_REPAIR_ATTEMPTS,
@@ -45,6 +46,10 @@ export interface RoleSpec {
   readonly instructions: string;
   /** Output contract; default is free text. `verdict`/`json` are validated before use. */
   readonly output?: OutputSpec;
+  /** Price of the direct `model` (needed for cost budgets). Bindings carry their own pricing. */
+  readonly pricing?: Pricing;
+  /** Per-call timeout in ms (1s..1h); bounded further by the run's remaining wall-clock budget. */
+  readonly timeoutMs?: number;
 }
 
 export interface ProviderSpec {
@@ -61,6 +66,7 @@ export interface BindingSpec {
   readonly model: string;
   readonly effort?: string;
   readonly independenceGroup?: string;
+  readonly pricing?: Pricing;
 }
 
 export interface RunnableWorkflowSpec {
@@ -69,6 +75,7 @@ export interface RunnableWorkflowSpec {
   readonly riskTier: RiskTier;
   readonly circuitBreaker: CircuitBreakerSpec;
   readonly parallel: Readonly<Record<string, ParallelSpec>>;
+  readonly budget: BudgetSpec;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
   readonly bindings: Readonly<Record<string, BindingSpec>>;
   readonly roles: Readonly<Record<string, RoleSpec>>;
@@ -169,6 +176,9 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
               `bindings.${name}.independenceGroup`,
             ),
           }),
+      ...(binding.pricing === undefined
+        ? {}
+        : { pricing: parsePricing(binding.pricing, `bindings.${name}.pricing`) }),
     };
   }
 
@@ -198,8 +208,16 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
         ? {}
         : { effort: asString(role.effort, `roles.${name}.effort`) }),
       ...(role.output === undefined ? {} : { output: parseOutputSpec(role.output, name) }),
+      ...(role.pricing === undefined
+        ? {}
+        : { pricing: parsePricing(role.pricing, `roles.${name}.pricing`) }),
+      ...(role.timeoutMs === undefined
+        ? {}
+        : { timeoutMs: parseTimeout(role.timeoutMs, `roles.${name}.timeoutMs`) }),
     };
   }
+
+  const budget = parseBudget(doc.budget, roles, bindings);
 
   for (const node of nodes) {
     if (node.kind === 'MODEL') {
@@ -256,6 +274,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     riskTier: riskTier as RiskTier,
     circuitBreaker,
     parallel,
+    budget,
     providers,
     bindings,
     roles,
@@ -278,6 +297,93 @@ export function evaluateGate(gate: GateSpec, input: string): { passed: boolean; 
         ? { passed: true, reason: 'pattern matched' }
         : { passed: false, reason: 'pattern did not match' };
   }
+}
+
+function parsePricing(raw: unknown, label: string): Pricing {
+  const pricing = asRecord(raw, label);
+  const read = (key: 'inputPerMTokUsd' | 'outputPerMTokUsd'): number => {
+    const value = pricing[key];
+    if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+      throw new Error(`${label}.${key} must be a non-negative number (use 0 for local models)`);
+    }
+    return value;
+  };
+  return { inputPerMTokUsd: read('inputPerMTokUsd'), outputPerMTokUsd: read('outputPerMTokUsd') };
+}
+
+function parseTimeout(value: unknown, label: string): number {
+  if (!Number.isInteger(value) || (value as number) < 1_000 || (value as number) > 3_600_000) {
+    throw new Error(`${label} must be an integer between 1000 and 3600000`);
+  }
+  return value as number;
+}
+
+function parseLimits(raw: unknown, label: string, allowWallClock: boolean): BudgetLimits {
+  const limits = asRecord(raw, label);
+  const out: Record<string, number> = {};
+  for (const [key, value] of Object.entries(limits)) {
+    const integer = key === 'maxTokens' || key === 'maxModelCalls' || key === 'maxWallClockMs';
+    if (!['maxTokens', 'maxModelCalls', 'maxCostUsd', 'maxWallClockMs'].includes(key)) {
+      throw new Error(`${label} has unknown limit "${key}"`);
+    }
+    if (key === 'maxWallClockMs' && !allowWallClock) {
+      throw new Error(`${label}.maxWallClockMs is only valid for the run scope`);
+    }
+    if (
+      typeof value !== 'number' ||
+      !Number.isFinite(value) ||
+      value <= 0 ||
+      (integer && !Number.isInteger(value))
+    ) {
+      throw new Error(`${label}.${key} must be a positive ${integer ? 'integer' : 'number'}`);
+    }
+    out[key] = value;
+  }
+  return out as BudgetLimits;
+}
+
+function parseBudget(
+  raw: unknown,
+  roles: Readonly<Record<string, RoleSpec>>,
+  bindings: Readonly<Record<string, BindingSpec>>,
+): BudgetSpec {
+  const budget = asRecord(raw ?? {}, 'budget');
+  for (const key of Object.keys(budget)) {
+    if (!['run', 'roles', 'warnAt'].includes(key))
+      throw new Error(`budget has unknown key "${key}"`);
+  }
+  const warnAt = Number(budget.warnAt ?? DEFAULT_WARN_AT);
+  if (!Number.isFinite(warnAt) || warnAt <= 0 || warnAt > 1) {
+    throw new Error('budget.warnAt must be a number in (0, 1]');
+  }
+  const run = budget.run === undefined ? undefined : parseLimits(budget.run, 'budget.run', true);
+  const roleLimits: Record<string, BudgetLimits> = {};
+  for (const [name, value] of Object.entries(asRecord(budget.roles ?? {}, 'budget.roles'))) {
+    if (!roles[name]) throw new Error(`budget.roles references unknown role ${name}`);
+    roleLimits[name] = parseLimits(value, `budget.roles.${name}`, false);
+  }
+
+  // Unknown price + a cost limit = unknown spend: refuse to load instead of guessing (fail-closed).
+  const priced = (roleName: string): boolean => {
+    const role = roles[roleName] as RoleSpec;
+    return role.bindings
+      ? role.bindings.every((id) => bindings[id]?.pricing !== undefined)
+      : role.pricing !== undefined;
+  };
+  if (run?.maxCostUsd !== undefined) {
+    const unpriced = Object.keys(roles).filter((name) => !priced(name));
+    if (unpriced.length > 0) {
+      throw new Error(
+        `budget.run.maxCostUsd requires pricing for every role; missing for: ${unpriced.join(', ')}`,
+      );
+    }
+  }
+  for (const [name, limits] of Object.entries(roleLimits)) {
+    if (limits.maxCostUsd !== undefined && !priced(name)) {
+      throw new Error(`budget.roles.${name}.maxCostUsd requires pricing for role ${name}`);
+    }
+  }
+  return { ...(run ? { run } : {}), roles: roleLimits, warnAt };
 }
 
 function parseMockVerdict(value: unknown, provider: string): VerdictValue {
