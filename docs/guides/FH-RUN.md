@@ -409,3 +409,20 @@ Demo: `examples/workflows/plan-human-gate.yaml`.
 - `quota-aware-failover` (kalıcı fallback durumu / `ASK_BEFORE_RETURN` politikaları) henüz bağlı değil; geri dönüş devre kesicinin yarı-açık denemesiyle otomatiktir.
 - `resume` yalnızca HUMAN kararı sonrası devamı kapsar; çökme sonrası düğüm-içi kurtarma (replay) yok.
 - Lineage/replay entegrasyonu yok; artifact hash'leri telemetride tutulur.
+
+## Subscription CLIs as providers (no API key)
+
+Installed, logged-in tools (Codex, Claude Code, …) can serve as providers using their own subscription
+login. A workflow declares `providers: { x: { type: cli, cli: <id> } }`; `<id>` must exist in the
+operator-owned `.freehighlander/cli-providers.yaml` (executable name, fixed args, model flag, optional
+output-file flag, env allowlist, locality). Workflows cannot pick executables, flags or environment.
+
+- The prompt goes over stdin; the tool runs in an empty scratch directory with only the allowlisted env
+  keys (default `PATH`, `HOME`), so it never sees the repository or harness secrets.
+- Locality defaults to `REMOTE`, so data-policy egress rules apply exactly as for hosted APIs.
+- Failures are classified (login expired → `auth_unavailable`, usage limit → `quota_exhausted`, …) and
+  feed the same fallback/circuit-breaker logic. Use `model: default` to leave the tool's own model.
+- The CLI call is a text-in/text-out model call; tools' own agent/edit features are disabled
+  (`--sandbox read-only`, `-p`). Code changes still go through `changes` output + COMMAND nodes.
+- API/Ollama providers remain freely mixable per role. Demo: `examples/workflows/subscription-cli.yaml`.
+- Antigravity has no headless CLI today, so it cannot be registered until one exists.

@@ -95,7 +95,9 @@ export interface RoleSpec {
 }
 
 export interface ProviderSpec {
-  readonly type: 'mock' | 'openai-compatible' | 'gemini' | 'anthropic';
+  readonly type: 'mock' | 'openai-compatible' | 'gemini' | 'anthropic' | 'cli';
+  /** cli only: id of the operator-owned entry in .freehighlander/cli-providers.yaml. */
+  readonly cli?: string;
   readonly baseUrl?: string;
   /** mock only: simulate a provider failure kind, e.g. quota_exhausted (for offline fallback demos). */
   readonly failWith?: string;
@@ -218,15 +220,17 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     requireSafeId(name, 'provider id');
     const provider = asRecord(value, `providers.${name}`);
     const type = asString(provider.type, `providers.${name}.type`);
-    if (!['mock', 'openai-compatible', 'gemini', 'anthropic'].includes(type)) {
+    if (!['mock', 'openai-compatible', 'gemini', 'anthropic', 'cli'].includes(type)) {
       throw new Error(
-        `providers.${name}.type must be mock, openai-compatible, gemini or anthropic`,
+        `providers.${name}.type must be mock, openai-compatible, gemini, anthropic or cli`,
       );
     }
     if (type === 'openai-compatible') asString(provider.baseUrl, `providers.${name}.baseUrl`);
+    if (type === 'cli') requireSafeId(asString(provider.cli, `providers.${name}.cli`), 'cli id');
     providers[name] = {
       type: type as ProviderSpec['type'],
       ...(provider.baseUrl === undefined ? {} : { baseUrl: String(provider.baseUrl) }),
+      ...(provider.cli === undefined ? {} : { cli: String(provider.cli) }),
       ...(provider.failWith === undefined ? {} : { failWith: String(provider.failWith) }),
       ...(provider.mockVerdict === undefined
         ? {}
