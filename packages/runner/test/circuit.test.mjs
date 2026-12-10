@@ -175,7 +175,9 @@ test('file circuit store persists privately, resets, and fails closed on corrupt
     assert.deepEqual(store.all(), {});
     await store.save('prov', { state: 'CLOSED', consecutiveAvailabilityFailures: 1 });
     await store.save('other', { state: 'CLOSED', consecutiveAvailabilityFailures: 0 });
-    assert.equal((await stat(file)).mode & 0o777, 0o600);
+    if (process.platform !== 'win32') {
+      assert.equal((await stat(file)).mode & 0o777, 0o600);
+    } // POSIX file modes only
 
     const reopened = await openFileCircuitStore(file);
     assert.equal(reopened.load('prov').consecutiveAvailabilityFailures, 1);

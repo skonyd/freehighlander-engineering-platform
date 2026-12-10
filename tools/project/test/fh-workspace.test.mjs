@@ -46,6 +46,7 @@ change_budget:
   );
   await mkdir(target, { recursive: true });
   git(target, 'init', '-q', '-b', 'main');
+  git(target, 'config', 'core.autocrlf', 'false'); // tests compare exact bytes
   await writeFile(path.join(target, 'README.md'), 'hello\n');
   git(target, 'add', '-A');
   git(target, 'commit', '-q', '-m', 'init');
@@ -236,7 +237,12 @@ test('a symlink committed in the target repository cannot redirect writes outsid
   const env = await fixture();
   const outside = await mkdtemp(path.join(tmpdir(), 'fh-outside-'));
   try {
-    await symlink(outside, path.join(env.target, 'linked'));
+    try {
+      await symlink(outside, path.join(env.target, 'linked'));
+    } catch (error) {
+      if (error.code === 'EPERM') return; // symlinks need a privilege on Windows
+      throw error;
+    }
     git(env.target, 'add', '-A');
     git(env.target, 'commit', '-q', '-m', 'add link');
     const port = await portFor(env);

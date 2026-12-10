@@ -67,6 +67,7 @@
 - [Authority & Decisions](governance/AUTHORITY-AND-DECISIONS.md)
 - [ADR Index](decisions/README.md)
 - [Quality Strategy](testing/QUALITY-STRATEGY.md)
+- [Coverage eşikleri](testing/COVERAGE-THRESHOLDS.md)
 - [Security Baseline](security/SECURITY-BASELINE.md)
 - [Execution & Data Boundaries](security/EXECUTION-AND-DATA-BOUNDARIES.md)
 - [Threat Model](security/THREAT-MODEL.md)

@@ -24,9 +24,9 @@ Amaç: yerel geliştirme yeşil olsun, değişiklikler ucuz ve güvenli ilerlesi
 
 | # | İş | Boyut | Kabul ölçütü |
 | --- | --- | :-: | --- |
-| H1 | **Satır sonu ve biçim sabitleme**: `.gitattributes` (`* text=auto eol=lf`), `.editorconfig`, Prettier `endOfLine: lf`; mevcut dosyalar tek commit'te normalize | S | Windows'ta `prettier --check` ve `git diff` sahte fark üretmiyor; `check:*` kapıları değişmeden geçiyor |
-| H2 | **Windows'a özgü ~12 test düşüşü**: sebebe göre ayır — satır sonu (H1 çözer), izin bitleri/symlink (`skip` + gerekçe, `process.platform` koşulu), sahte shebang CLI testleri (Node tabanlı sahte araç ya da `.cmd` sarmalayıcı) | M | Windows'ta `npm test` yeşil ya da her atlama gerekçeli; Linux CI sayıları değişmez |
-| H3 | **Coverage eşiği belgesi**: neden %98-100, hangi paket hangi eşikte, eşik düşürme politikası (`docs/testing/`) | S | Yeni katkıcı eşik hatasında ne yapacağını belgeden okuyabiliyor |
+| H1 | **Satır sonu ve biçim sabitleme**: `.gitattributes` (`* text=auto eol=lf`), `.editorconfig`, Prettier `endOfLine: lf`; mevcut dosyalar tek commit'te normalize | S ✔ | Windows'ta `prettier --check` ve `git diff` sahte fark üretmiyor; `check:*` kapıları değişmeden geçiyor |
+| H2 | **Windows'a özgü ~12 test düşüşü**: sebebe göre ayır — satır sonu (H1 çözer), izin bitleri/symlink (`skip` + gerekçe, `process.platform` koşulu), sahte shebang CLI testleri (Node tabanlı sahte araç ya da `.cmd` sarmalayıcı) | M ✔ | Windows'ta `npm test` yeşil ya da her atlama gerekçeli; Linux CI sayıları değişmez |
+| H3 | **Coverage eşiği belgesi**: neden %98-100, hangi paket hangi eşikte, eşik düşürme politikası (`docs/testing/`) | S ✔ | Yeni katkıcı eşik hatasında ne yapacağını belgeden okuyabiliyor |
 | H4 | **`run.ts` bölme** (≈1900 satır): düğüm türüne göre modüller — `run-model.ts` (callRole, repo context, memory), `run-command.ts`, `run-human.ts`, `run-loop.ts`; davranış değişmez | L | Mevcut testler aynen geçiyor; her dosya < 600 satır; coverage düşmüyor |
 | H5 | **Kuika kararı**: park durumunu belgede netleştir; çekirdek Hedef 1/2 bitince yeniden değerlendirme kapısı | S | `ROADMAP.md`'de net "ne zaman geri dönülür" ölçütü |
 

@@ -29,6 +29,7 @@ function createFixture() {
   const root = mkdtempSync(path.join(os.tmpdir(), 'fh-project-workspace-'));
   const repositoryRoot = path.join(root, 'repository');
   execFileSync('git', ['init', '-b', 'main', repositoryRoot], { stdio: 'ignore' });
+  execFileSync('git', ['-C', repositoryRoot, 'config', 'core.autocrlf', 'false']);
   git(repositoryRoot, ['config', 'user.name', 'FreeHighlander Test']);
   git(repositoryRoot, ['config', 'user.email', 'fh-test@example.invalid']);
   writeFileSync(path.join(repositoryRoot, 'README.md'), '# fixture\n', 'utf8');
@@ -102,13 +103,13 @@ test('selected independent work items receive distinct real Git worktrees before
 
     assert.equal(
       git(fixture.repositoryRoot, ['worktree', 'list', '--porcelain']).includes(
-        path.join(fixture.runtimeRoot, 'workspaces', 'workspace-work-b'),
+        path.join(fixture.runtimeRoot, 'workspaces', 'workspace-work-b').split(path.sep).join('/'), // git prints forward slashes
       ),
       true,
     );
     assert.equal(
       git(fixture.repositoryRoot, ['worktree', 'list', '--porcelain']).includes(
-        path.join(fixture.runtimeRoot, 'workspaces', 'workspace-work-c'),
+        path.join(fixture.runtimeRoot, 'workspaces', 'workspace-work-c').split(path.sep).join('/'), // git prints forward slashes
       ),
       true,
     );
