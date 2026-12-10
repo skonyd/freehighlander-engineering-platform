@@ -370,3 +370,30 @@ test('the opinion contract only admits configured positions', () => {
       0,
   );
 });
+
+test('weighted majority: a heavier vote can outweigh a head-count majority, and weights are validated', async () => {
+  const three = flow({
+    participants: ['alpha', 'bravo', 'charlie'],
+    strategy: 'majority',
+    weights: { charlie: 3 },
+  });
+  const weighted = await run(
+    three,
+    scripted((role) => (role === 'charlie' ? 'reject' : 'approve')),
+  );
+  const transcript = JSON.parse(weighted.state.outputs.choose);
+  assert.equal(transcript.status, 'MAJORITY');
+  assert.equal(transcript.verdict, 'reject');
+  assert.deepEqual(transcript.weights, { charlie: 3 });
+
+  const bad =
+    (weights, strategy = 'majority') =>
+    () =>
+      parseRunnableWorkflow(flow({ strategy, weights }));
+  assert.throws(bad({ alpha: 2 }, 'unanimous'), /requires strategy: majority/);
+  assert.throws(bad({ ghost: 2 }), /not a participant/);
+  assert.throws(bad({ alpha: 0 }), /between 1 and 5/);
+  assert.throws(bad({ alpha: 6 }), /between 1 and 5/);
+  assert.throws(bad({ alpha: 1.5 }), /between 1 and 5/);
+  assert.throws(bad('x'), /must be an object/);
+});

@@ -202,6 +202,7 @@ nodes:
       passOn: [approve]                        # akışı sürdüren pozisyonlar (varsayılan: ilk seçenek)
       maxRounds: 2                             # 1-3, sınırlı
       strategy: unanimous                      # ya da majority
+      # weights: { skeptic: 2 }               # yalnızca majority: katılımcı başına oy ağırlığı (tam sayı 1-5, varsayılan 1)
       adjudicator: judge                       # isteğe bağlı: çözülmezse karar veren bağımsız rol
       question: Is this plan ready?
 ```
@@ -212,6 +213,7 @@ nodes:
 - Her görüş şemalı bir sözleşmedir (`position` ∈ options, `reasons`, isteğe bağlı `confidence`); geçersizse bir kez
   onarılır, yine geçersizse düğüm başarısız olur. Her çağrı normal bütçe, egress, devre kesici ve fallback
   kurallarından geçer (debate dokunulmaz bir yol değildir).
+- **İtiraz:** sonraki turlarda her katılımcıdan, kendi pozisyonuna karşı en güçlü argümanı adıyla yanıtlaması istenir. **Ağırlık:** `majority`de oylar `weights` ile ağırlıklandırılır; toplam ağırlığın yarısından fazlası gerekir, transkript ağırlıkları kaydeder.
 - **Sonuç:** oybirliği → `CONSENSUS`. Turlar bitince oybirliği yoksa: `majority` ise salt çoğunluk → `MAJORITY`;
   sonra varsa `adjudicator` → `ADJUDICATED`; hâlâ çözülmediyse **insana yükseltilir** (`ESCALATED`, `HUMAN_REQUIRED`;
   insan tüm tartışma dökümünü görür ve imzalı kararı verir). Uzlaşma **tavsiye niteliğindedir, yetki vermez**.
