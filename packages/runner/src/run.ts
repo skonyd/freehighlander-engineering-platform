@@ -180,6 +180,14 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
   if (resume && resume.workflowHash !== workflow.workflowHash) {
     throw new Error('workflow changed since the run was halted; resume refused');
   }
+  // repoContext and memory settings live outside the engine's workflow hash; pin them here so a
+  // resumed run cannot quietly read different files or memory tags than the ones it was approved with.
+  const contextHash = sha256(
+    stableJson({ repoContexts: spec.repoContexts, memories: spec.memories }),
+  );
+  if (resume?.contextHash !== undefined && resume.contextHash !== contextHash) {
+    throw new Error('repoContext/memory settings changed since the run was halted; resume refused');
+  }
   const runId = resume?.runId ?? options.runId ?? newRunId();
   const task = resume?.task ?? options.task;
   const emitter = new TelemetryEmitter(
@@ -1832,6 +1840,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     schemaVersion: 1,
     runId,
     workflowHash: workflow.workflowHash,
+    contextHash,
     task,
     states: { ...states },
     outputs: Object.fromEntries(outputs),
@@ -1903,4 +1912,15 @@ function failureClassOf(kind: ProviderFailureKind | undefined): FailureClass {
     default:
       return 'unknown';
   }
+}
+
+function stableJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
+  if (value && typeof value === 'object') {
+    return `{${Object.entries(value as Record<string, unknown>)
+      .sort(([a], [b]) => (a < b ? -1 : 1))
+      .map(([key, entry]) => `${JSON.stringify(key)}:${stableJson(entry)}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(value) ?? 'null';
 }

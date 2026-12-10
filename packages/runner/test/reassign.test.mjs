@@ -209,3 +209,28 @@ test('sha256Hex is the plain hex digest', () => {
     'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
   );
 });
+
+test('resume is refused when repoContext or memory settings changed since the halt', async () => {
+  const raw = {
+    ...RAW,
+    roles: { planner: { bindings: ['plan-alpha'], instructions: 'Plan.' } },
+    nodes: [{ id: 'plan', kind: 'MODEL', role: 'planner', repoContext: { paths: ['src/'] } }],
+  };
+  const spec = parseRunnableWorkflow(raw);
+  const result = await runWorkflow({
+    ...options(spec),
+    repoContext: {
+      read: async () => ({ revision: 'a'.repeat(40), files: [], omitted: [], bytes: 0 }),
+    },
+    repoAccess: () => 'snapshot',
+  });
+  assert.match(result.state.contextHash, /^[0-9a-f]{64}$/);
+  const widened = parseRunnableWorkflow({
+    ...raw,
+    nodes: [{ ...raw.nodes[0], repoContext: { paths: ['src/', 'docs/'] } }],
+  });
+  await assert.rejects(
+    runWorkflow({ ...options(widened), resume: result.state }),
+    /repoContext\/memory settings changed/,
+  );
+});

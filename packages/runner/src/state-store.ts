@@ -11,6 +11,8 @@ export interface RunState {
   readonly schemaVersion: 1;
   readonly runId: string;
   readonly workflowHash: string;
+  /** Hash of the per-node repoContext/memory settings (outside the engine's workflow hash). */
+  readonly contextHash?: string;
   readonly workflowFile?: string;
   readonly task: string;
   readonly states: Readonly<Record<string, string>>;
