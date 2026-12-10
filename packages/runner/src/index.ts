@@ -155,3 +155,11 @@ export {
   type RepoContextSelection,
   type RepoContextSpec,
 } from './repo-context.js';
+
+export {
+  MIN_REASSIGN_REASON_CHARS,
+  applyRoleOverrides,
+  createRoleOverride,
+  reassignRoleInState,
+  type RoleOverride,
+} from './reassign.js';

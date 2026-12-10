@@ -461,6 +461,21 @@ node can ask for a **read-only snapshot** instead:
   never the content. `fh run check` reports a provider that may not receive the context.
 - Not yet: provider-run tools with their own read access to a worktree, and git-aware modes (planned).
 
+## Handing a role to another model mid-run (`reassign`)
+
+```bash
+fh run reassign <runId> --role coder --to coder-local,coder-backup --reason "provider out of quota"
+fh run resume <runId>
+```
+
+- The workflow declares the pool of `bindings`; a handover can only choose among them, and the whole workflow
+  (including producer/reviewer independence) is re-validated with the new list, so an unsafe swap is refused.
+- Only roles that have not produced accepted output can move: their FAILED nodes (and anything BLOCKED behind
+  them) become runnable again. A role with a PASSED/RUNNING node, or any run with a pending or recorded human
+  decision, is refused: finished work and approvals are never rewritten.
+- The workflow hash does not change. The override is stored in the run state (`overrides`, with reason and
+  time), applied again on every resume, and announced once as a `model.binding.changed` telemetry event.
+
 ## Project-period budget (across runs)
 
 Per-run budgets stop one run; `.freehighlander/project-budget.yaml` (operator-owned; template:

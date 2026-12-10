@@ -5,6 +5,7 @@ import type { HumanDecision } from '@freehighlander/governance';
 
 import type { PendingHuman } from './approval.js';
 import type { BudgetLedgerSnapshot } from './budget.js';
+import type { RoleOverride } from './reassign.js';
 
 export interface RunState {
   readonly schemaVersion: 1;
@@ -17,6 +18,8 @@ export interface RunState {
   readonly details: Readonly<Record<string, string>>;
   readonly artifacts: Readonly<Record<string, { hash: string; path?: string }>>;
   readonly bindingPlanHashes: Readonly<Record<string, string>>;
+  /** Operator role reassignments (`fh run reassign`), applied to the workflow on every resume. */
+  readonly overrides?: readonly RoleOverride[];
   readonly pendingHuman: Readonly<Record<string, PendingHuman>>;
   readonly decisions: Readonly<Record<string, HumanDecision>>;
   /** Consumed budget; persisted so `resume` cannot reset limits. */

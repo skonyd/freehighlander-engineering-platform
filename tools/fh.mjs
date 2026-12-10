@@ -142,6 +142,11 @@ if (process.argv[2] === 'run') {
       console.log(formatCircuits(await executeFhCircuits({ parsed, root })));
       process.exit(0);
     }
+    if (parsed.command === 'reassign') {
+      const { executeFhReassign, formatReassign } = await import('./project/lib/fh-run.mjs');
+      console.log(formatReassign(await executeFhReassign({ parsed, root })));
+      process.exit(0);
+    }
     if (parsed.command === 'decide') {
       const decided = await executeFhDecide({ parsed, root });
       console.log(formatDecideSummary(decided, parsed));

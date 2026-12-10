@@ -346,6 +346,16 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       ),
     });
 
+  for (const override of resume?.overrides ?? []) {
+    if (override.recorded) continue;
+    await emitter.emit('model.binding.changed', {
+      kind: 'role-reassigned',
+      role: override.role,
+      bindings: override.bindings,
+      reason: override.reason,
+      at: override.at,
+    });
+  }
   if (resume && options.egressGrant) {
     await emitter.emit('policy.decision', {
       kind: 'EGRESS_OVERRIDE',
@@ -1790,6 +1800,9 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     details: Object.fromEntries(details),
     artifacts: Object.fromEntries(artifacts),
     bindingPlanHashes,
+    ...(resume?.overrides
+      ? { overrides: resume.overrides.map((override) => ({ ...override, recorded: true })) }
+      : {}),
     pendingHuman: Object.fromEntries(pendingHuman),
     decisions,
     budget: ledger.snapshot(),
