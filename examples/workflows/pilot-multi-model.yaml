@@ -72,3 +72,6 @@ edges:
   - { from: test, to: diff }
   - { from: diff, to: review }
   - { from: review, to: approve }
+  # the human sees the evidence itself (diff and test result), not only the reviewer's summary
+  - { from: diff, to: approve }
+  - { from: test, to: approve }

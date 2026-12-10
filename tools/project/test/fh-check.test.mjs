@@ -80,6 +80,10 @@ test('check reports a ready pilot setup as OK without calling any model', async 
     assert.equal(report.workspace.head, git(env.target, 'rev-parse', 'HEAD').trim());
     assert.deepEqual(report.approvers.trusted, ['tester']);
     assert.ok(report.warnings.some((w) => /no run budget/.test(w)));
+    assert.ok(
+      !report.warnings.some((w) => /does not directly include/.test(w)),
+      'the shipped example wires the evidence into the approval',
+    );
     assert.ok(report.warnings.some((w) => /trust store is not committed to git/.test(w)));
     const text = formatCheck(report);
     assert.match(text, /check: OK/);
@@ -290,6 +294,41 @@ test('export-patch needs a workspace and refuses empty changes; cleanup refuses 
     await assert.rejects(
       executeFhExportPatch({ parsed: { runId: foreign.runId }, root: env.root }),
       /no changes to export/,
+    );
+  } finally {
+    await cleanup(env);
+  }
+});
+
+test('check warns when a human approval would only see a model summary of the diff and test evidence', async () => {
+  const env = await fixture();
+  try {
+    await addApprover(env);
+    const example = await readFile(
+      path.join(repo, 'examples', 'workflows', 'code-change-pipeline.yaml'),
+      'utf8',
+    );
+    const thin = path.join(env.base, 'thin.yaml');
+    await writeFile(
+      thin,
+      example
+        .replace(/  - \{ from: diff, to: approve \}\n/, '')
+        .replace(/  - \{ from: check, to: approve \}\n/, ''),
+    );
+    const report = await executeFhCheck({
+      parsed: parseFhRunArgs(['check', thin, '--repo', env.target]),
+      root: env.root,
+      env: {},
+      health: false,
+    });
+    const text = report.warnings.join('\n');
+    assert.match(
+      text,
+      /human node approve does not directly include the diff evidence of node diff/,
+    );
+    assert.match(
+      text,
+      /human node approve does not directly include the run evidence of node check/,
     );
   } finally {
     await cleanup(env);

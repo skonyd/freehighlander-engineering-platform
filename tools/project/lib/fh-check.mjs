@@ -154,6 +154,29 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
     }
   }
 
+  // A human decision is bound to the outputs of the node's DIRECT predecessors (plus its own output).
+  // Evidence produced further upstream (diff, test results) must be wired in, or the approver only sees
+  // a model's summary of it.
+  for (const human of workflow.nodes.filter((node) => node.kind === 'HUMAN')) {
+    const direct = new Set(
+      workflow.edges.filter((edge) => edge.to === human.id).map((edge) => edge.from),
+    );
+    const seen = new Set();
+    const queue = [...direct];
+    while (queue.length > 0) {
+      const id = queue.shift();
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const command = spec.commands[id];
+      if (command && (command.action === 'diff' || command.action === 'run') && !direct.has(id)) {
+        warnings.push(
+          `human node ${human.id} does not directly include the ${command.action} evidence of node ${id}: add { from: ${id}, to: ${human.id} } so the approver sees it, not just a model's summary`,
+        );
+      }
+      for (const edge of workflow.edges.filter((entry) => entry.to === id)) queue.push(edge.from);
+    }
+  }
+
   // approvals
   const needsHuman =
     workflow.nodes.some((node) => node.kind === 'HUMAN') ||
