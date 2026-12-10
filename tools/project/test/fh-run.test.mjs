@@ -6,6 +6,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 import {
+  buildNamedProviders,
   executeFhRun,
   formatRunSummary,
   isLocalEndpoint,
@@ -83,4 +84,44 @@ test('fh run executes the shipped example offline and indexes the run in SQLite'
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('fh run falls back across declared providers offline', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-fallback-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const parsed = parseFhRunArgs([
+      path.join(repo, 'examples', 'workflows', 'plan-review-fallback.yaml'),
+      '--task',
+      'Add a health endpoint',
+    ]);
+    const outcome = await executeFhRun({ parsed, root, env: {} });
+    assert.equal(outcome.result.status, 'COMPLETED');
+    const events = (await readFile(outcome.eventsFile, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((l) => JSON.parse(l));
+    assert.ok(events.some((e) => e.type === 'provider.unavailable'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('named providers use per-provider API keys and detect remote endpoints', () => {
+  const providers = buildNamedProviders(
+    {
+      local: { type: 'openai-compatible', baseUrl: 'http://127.0.0.1:1/v1' },
+      cloud: { type: 'openai-compatible', baseUrl: 'https://api.example.com/v1' },
+      fake: { type: 'mock' },
+    },
+    { FH_PROVIDER_API_KEY_CLOUD: 'k1', FH_PROVIDER_API_KEY: 'k0' },
+  );
+  assert.equal(providers.local.remote, false);
+  assert.equal(providers.cloud.remote, true);
+  assert.equal(providers.fake.remote, false);
+  assert.equal(providers.cloud.adapter.id, 'cloud');
 });

@@ -10,17 +10,50 @@ export type GateSpec =
   | { readonly type: 'contains'; readonly value: string }
   | { readonly type: 'regex'; readonly pattern: string };
 
+export type RiskTier = 'NORMAL' | 'HIGH' | 'CRITICAL';
+
 export interface RoleSpec {
-  readonly model: string;
+  /** Direct model on the default provider (legacy form). Mutually exclusive with `bindings`. */
+  readonly model?: string;
+  /** Ordered binding ids: primary first, then availability-only fallbacks. */
+  readonly bindings?: readonly string[];
   readonly effort?: string;
   readonly instructions: string;
+}
+
+export interface ProviderSpec {
+  readonly type: 'mock' | 'openai-compatible';
+  readonly baseUrl?: string;
+  /** mock only: simulate a provider failure kind, e.g. quota_exhausted (for offline fallback demos). */
+  readonly failWith?: string;
+}
+
+export interface BindingSpec {
+  readonly provider: string;
+  readonly model: string;
+  readonly effort?: string;
+  readonly independenceGroup?: string;
 }
 
 export interface RunnableWorkflowSpec {
   readonly workflow: PublishedWorkflow;
   readonly classification: DataClassification;
+  readonly riskTier: RiskTier;
+  readonly providers: Readonly<Record<string, ProviderSpec>>;
+  readonly bindings: Readonly<Record<string, BindingSpec>>;
   readonly roles: Readonly<Record<string, RoleSpec>>;
   readonly gates: Readonly<Record<string, GateSpec>>;
+}
+
+// Same shape the egress policy requires for provider/binding identifiers (3-128 chars).
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{2,127}$/;
+
+function requireSafeId(id: string, label: string): void {
+  if (!SAFE_ID.test(id)) {
+    throw new Error(
+      `${label} "${id}" must be 3-128 chars of letters, digits, '.', '_', ':' or '-'`,
+    );
+  }
 }
 
 const classifications = new Set(['PUBLIC', 'INTERNAL', 'CONFIDENTIAL', 'SECRET']);
@@ -52,12 +85,68 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     };
   });
 
+  const providers: Record<string, ProviderSpec> = {};
+  for (const [name, value] of Object.entries(asRecord(doc.providers ?? {}, 'providers'))) {
+    requireSafeId(name, 'provider id');
+    const provider = asRecord(value, `providers.${name}`);
+    const type = asString(provider.type, `providers.${name}.type`);
+    if (type !== 'mock' && type !== 'openai-compatible') {
+      throw new Error(`providers.${name}.type must be mock or openai-compatible`);
+    }
+    if (type === 'openai-compatible') asString(provider.baseUrl, `providers.${name}.baseUrl`);
+    providers[name] = {
+      type,
+      ...(provider.baseUrl === undefined ? {} : { baseUrl: String(provider.baseUrl) }),
+      ...(provider.failWith === undefined ? {} : { failWith: String(provider.failWith) }),
+    };
+  }
+
+  const bindings: Record<string, BindingSpec> = {};
+  for (const [name, value] of Object.entries(asRecord(doc.bindings ?? {}, 'bindings'))) {
+    requireSafeId(name, 'binding id');
+    const binding = asRecord(value, `bindings.${name}`);
+    const provider = asString(binding.provider, `bindings.${name}.provider`);
+    if (!providers[provider])
+      throw new Error(`bindings.${name} references unknown provider ${provider}`);
+    bindings[name] = {
+      provider,
+      model: asString(binding.model, `bindings.${name}.model`),
+      ...(binding.effort === undefined
+        ? {}
+        : { effort: asString(binding.effort, `bindings.${name}.effort`) }),
+      ...(binding.independenceGroup === undefined
+        ? {}
+        : {
+            independenceGroup: asString(
+              binding.independenceGroup,
+              `bindings.${name}.independenceGroup`,
+            ),
+          }),
+    };
+  }
+
   const roles: Record<string, RoleSpec> = {};
   for (const [name, value] of Object.entries(asRecord(doc.roles ?? {}, 'roles'))) {
     const role = asRecord(value, `roles.${name}`);
+    const bindingIds =
+      role.bindings === undefined
+        ? undefined
+        : asArray(role.bindings, `roles.${name}.bindings`).map((id, index) =>
+            asString(id, `roles.${name}.bindings[${index}]`),
+          );
+    if ((role.model === undefined) === (bindingIds === undefined)) {
+      throw new Error(`roles.${name} must define exactly one of model or bindings`);
+    }
+    if (bindingIds !== undefined) {
+      if (bindingIds.length === 0) throw new Error(`roles.${name}.bindings must not be empty`);
+      for (const id of bindingIds) {
+        if (!bindings[id]) throw new Error(`roles.${name} references unknown binding ${id}`);
+      }
+    }
     roles[name] = {
-      model: asString(role.model, `roles.${name}.model`),
       instructions: asString(role.instructions, `roles.${name}.instructions`),
+      ...(role.model === undefined ? {} : { model: asString(role.model, `roles.${name}.model`) }),
+      ...(bindingIds === undefined ? {} : { bindings: bindingIds }),
       ...(role.effort === undefined
         ? {}
         : { effort: asString(role.effort, `roles.${name}.effort`) }),
@@ -80,6 +169,11 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     throw new Error(`classification must be one of ${[...classifications].join(', ')}`);
   }
 
+  const riskTier = String(doc.riskTier ?? 'NORMAL');
+  if (!['NORMAL', 'HIGH', 'CRITICAL'].includes(riskTier)) {
+    throw new Error('riskTier must be NORMAL, HIGH or CRITICAL');
+  }
+
   const workflow = publishWorkflow({
     id: asString(doc.id, 'id'),
     version: asString(doc.version, 'version'),
@@ -87,7 +181,15 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     edges,
   });
 
-  return { workflow, classification: classification as DataClassification, roles, gates };
+  return {
+    workflow,
+    classification: classification as DataClassification,
+    riskTier: riskTier as RiskTier,
+    providers,
+    bindings,
+    roles,
+    gates,
+  };
 }
 
 export function evaluateGate(gate: GateSpec, input: string): { passed: boolean; reason: string } {

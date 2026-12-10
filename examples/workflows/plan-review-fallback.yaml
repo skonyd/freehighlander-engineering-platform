@@ -1,0 +1,27 @@
+# Availability-only fallback demo (offline): the primary provider simulates quota exhaustion,
+# so the runner advances to the backup binding. Semantic failures would NOT advance the chain.
+#   npm run fh -- run examples/workflows/plan-review-fallback.yaml --task "Add a /health endpoint"
+id: plan-review-fallback
+version: 1.0.0
+classification: INTERNAL
+riskTier: NORMAL
+
+providers:
+  primary: { type: mock, failWith: quota_exhausted }
+  backup: { type: mock }
+
+bindings:
+  planner-primary: { provider: primary, model: big-model }
+  planner-backup: { provider: backup, model: small-model }
+
+roles:
+  planner:
+    bindings: [planner-primary, planner-backup]
+    instructions: Write a short, numbered implementation plan for the task.
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: plan-not-empty, kind: GATE, gate: { type: nonEmpty } }
+
+edges:
+  - { from: plan, to: plan-not-empty }

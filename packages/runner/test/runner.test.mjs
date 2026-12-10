@@ -265,3 +265,161 @@ test('mock provider is deterministic, offline and healthy', async () => {
   const request = { logicalRole: 'r', input: 'a\nb', model: 'm', timeoutMs: 1 };
   assert.deepEqual(await provider.invoke(request), await provider.invoke(request));
 });
+
+function bindingSpec(overrides = {}) {
+  return raw({
+    providers: { prov1: { type: 'mock' }, prov2: { type: 'mock' } },
+    bindings: {
+      bind1: { provider: 'prov1', model: 'big' },
+      bind2: { provider: 'prov2', model: 'small', effort: 'low', independenceGroup: 'g2' },
+    },
+    roles: { writer: { bindings: ['bind1', 'bind2'], instructions: 'Write.' } },
+    ...overrides,
+  });
+}
+
+function failing(id, kind) {
+  return {
+    id,
+    capabilities: () => new Set(),
+    health: async () => ({ available: false }),
+    invoke: async () => {
+      throw Object.assign(new Error('boom'), { kind });
+    },
+  };
+}
+
+test('availability failure advances to the fallback binding and is recorded', async () => {
+  const options = base(bindingSpec(), {
+    providers: {
+      prov1: { adapter: failing('prov1', 'quota_exhausted'), remote: false },
+      prov2: { adapter: new MockProviderAdapter('prov2'), remote: false },
+    },
+  });
+  const result = await runWorkflow(options);
+  assert.equal(result.status, 'COMPLETED');
+  const types = options.sink.events.map((event) => event.type);
+  assert.ok(types.includes('provider.unavailable'));
+  const ok = options.sink.events.find(
+    (event) => event.type === 'model.call.completed' && event.execution?.status === 'SUCCEEDED',
+  );
+  assert.equal(ok.model.bindingId, 'bind2');
+  assert.equal(ok.execution.fallbackCount, 1);
+  const started = options.sink.events.find((event) => event.type === 'run.started');
+  assert.match(started.payload.bindingPlans.writer, /^[0-9a-f]{64}$/);
+});
+
+test('semantic or malformed failures never advance the fallback chain', async () => {
+  for (const kind of ['semantic_failure', 'malformed_output', undefined]) {
+    let secondCalled = false;
+    const second = new MockProviderAdapter('prov2');
+    const spy = {
+      ...second,
+      id: 'prov2',
+      capabilities: () => new Set(),
+      health: async () => ({ available: true }),
+      invoke: async (r) => {
+        secondCalled = true;
+        return second.invoke(r);
+      },
+    };
+    const result = await runWorkflow(
+      base(bindingSpec(), {
+        providers: {
+          prov1: { adapter: failing('prov1', kind), remote: false },
+          prov2: { adapter: spy, remote: false },
+        },
+      }),
+    );
+    assert.equal(result.status, 'FAILED');
+    assert.equal(secondCalled, false);
+  }
+});
+
+test('all bindings unavailable fails the node; egress-denied fallback is skipped', async () => {
+  const exhausted = await runWorkflow(
+    base(bindingSpec(), {
+      providers: {
+        prov1: { adapter: failing('prov1', 'rate_limited'), remote: false },
+        prov2: { adapter: failing('prov2', 'transport_failure'), remote: false },
+      },
+    }),
+  );
+  assert.equal(exhausted.status, 'FAILED');
+  assert.match(exhausted.nodes[0].detail, /transport_failure/);
+
+  const denied = await runWorkflow(
+    base(bindingSpec(), {
+      providers: {
+        prov1: { adapter: failing('prov1', 'quota_exhausted'), remote: false },
+        prov2: { adapter: new MockProviderAdapter('prov2'), remote: true },
+      },
+    }),
+  );
+  assert.equal(denied.status, 'FAILED');
+  assert.match(denied.nodes[0].detail, /egress denied/);
+});
+
+test('binding configuration errors are rejected before any model call', async () => {
+  assert.throws(
+    () =>
+      parseRunnableWorkflow(bindingSpec({ bindings: { bind1: { provider: 'nope', model: 'm' } } })),
+    /unknown provider/,
+  );
+  assert.throws(
+    () =>
+      parseRunnableWorkflow(
+        bindingSpec({ roles: { writer: { bindings: ['zz'], instructions: 'i' } } }),
+      ),
+    /unknown binding/,
+  );
+  assert.throws(
+    () =>
+      parseRunnableWorkflow(
+        bindingSpec({ roles: { writer: { bindings: [], instructions: 'i' } } }),
+      ),
+    /must not be empty/,
+  );
+  assert.throws(
+    () =>
+      parseRunnableWorkflow(
+        bindingSpec({ roles: { writer: { model: 'm', bindings: ['bind1'], instructions: 'i' } } }),
+      ),
+    /exactly one of/,
+  );
+  assert.throws(
+    () => parseRunnableWorkflow(bindingSpec({ providers: { prov1: { type: 'x' } } })),
+    /mock or openai-compatible/,
+  );
+  assert.throws(
+    () =>
+      parseRunnableWorkflow(bindingSpec({ providers: { prov1: { type: 'openai-compatible' } } })),
+    /baseUrl/,
+  );
+  assert.throws(() => parseRunnableWorkflow(bindingSpec({ riskTier: 'LOW' })), /riskTier/);
+  const spec = parseRunnableWorkflow(
+    bindingSpec({
+      riskTier: 'HIGH',
+      providers: {
+        prov1: { type: 'openai-compatible', baseUrl: 'http://h' },
+        prov2: { type: 'mock', failWith: 'quota_exhausted' },
+      },
+    }),
+  );
+  assert.equal(spec.riskTier, 'HIGH');
+  assert.equal(spec.providers.prov2.failWith, 'quota_exhausted');
+  // provider not supplied to the runner
+  await assert.rejects(runWorkflow(base(bindingSpec())), /not available to the runner/);
+});
+
+test('mock provider can simulate a failure kind', async () => {
+  await assert.rejects(
+    new MockProviderAdapter('m', 'quota_exhausted').invoke({
+      logicalRole: 'r',
+      input: 'x',
+      model: 'm',
+      timeoutMs: 1,
+    }),
+    (error) => error.kind === 'quota_exhausted',
+  );
+});
