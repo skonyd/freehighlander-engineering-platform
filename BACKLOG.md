@@ -89,7 +89,7 @@ Umbrella: #88.
 - [x] FH-KUIKA-09 Constraint-aware model/work router optimizer — P1 — .1–.5 complete; runtime failover is Core-governed and availability-only
 - [x] FH-KUIKA-10 Enterprise collaboration / identity boundary — P2 — ADR-0023 + contract 1.11.0 + threat/data/migration boundary complete pre-cutover; live OIDC/session/RBAC enforcement and multi-tenant persistence deferred
 
-Detailed decomposition and authority boundary: [FH-KUIKA module roadmap](docs/modules/kuika-inspired-productization/ROADMAP.md).
+Detailed decomposition and authority boundary: [FH-KUIKA module roadmap](apps/kuika/docs/ROADMAP.md).
 
 - [x] FH-KUIKA post-cutover activation — issue #448 / PRs #449–#454 + final reconciliation; Workbench EXECUTE, connector runtime, routines and availability-only failover are Core-gated and operational while canonical capabilities remain default DENY.
 

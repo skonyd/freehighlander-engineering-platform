@@ -170,3 +170,26 @@ test('cycle normalization is stable regardless of graph insertion order', () => 
 
   assert.deepEqual(first, second);
 });
+
+test('core workspaces must not depend on the optional FH-KUIKA module', async () => {
+  const root = await fixture([
+    {
+      directory: 'apps/kuika',
+      name: '@freehighlander/kuika',
+    },
+    {
+      directory: 'packages/lineage',
+      name: '@freehighlander/lineage',
+      dependencies: { '@freehighlander/kuika': '0.0.0' },
+      source: "import '@freehighlander/kuika';",
+    },
+  ]);
+
+  try {
+    const result = await checkWorkspaceDependencyBoundaries(root);
+    assert.equal(result.valid, false);
+    assert.match(result.errors.join('\n'), /must not depend on optional module/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

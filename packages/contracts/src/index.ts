@@ -1,31 +1,4 @@
 export {
-  createFhKuikaRoutineDispatchRequestV1,
-  fhKuikaRoutineDispatchRequestCanGrantAuthority,
-  fhKuikaRoutineTriggerMetadataCanGrantAuthority,
-  validateFhKuikaRoutineDispatchRequestV1,
-  type FhKuikaRoutineDispatchRequestV1,
-} from './kuika-routine-dispatch.js';
-
-export {
-  createFhKuikaConnectorInvocationRequestV1,
-  fhKuikaConnectorInvocationCanCarryRawSecrets,
-  fhKuikaConnectorInvocationCanGrantAuthority,
-  validateFhKuikaConnectorInvocationRequestV1,
-  type FhKuikaConnectorInvocationRequestV1,
-  type FhKuikaTrustedConnectorCapabilityV1,
-  type FhKuikaTrustedConnectorRuntimeV1,
-} from './kuika-connector-invocation.js';
-
-export {
-  createFhKuikaCoreExecutionRequestV1,
-  fhKuikaExecutionRequestCanCarryApprovalEvidence,
-  fhKuikaExecutionRequestCanGrantAuthority,
-  validateFhKuikaCoreExecutionRequestV1,
-  type FhKuikaCoreExecutionRequestV1,
-  type FhKuikaExecutionSurface,
-} from './kuika-core-execution-request.js';
-
-export {
   B_LANE_MODULE_REGISTRY_V1,
   bLaneModuleRegistryCanGrantAuthority,
   getBLaneModuleDefinitionV1,

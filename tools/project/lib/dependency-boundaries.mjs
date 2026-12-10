@@ -8,6 +8,9 @@ const DEPENDENCY_FIELDS = [
   'optionalDependencies',
 ];
 
+// FH-KUIKA is an optional module: it may depend on the core, never the reverse.
+const OPTIONAL_MODULE_PACKAGE = '@freehighlander/kuika';
+
 const SOURCE_EXTENSIONS = new Set(['.js', '.mjs', '.cjs', '.ts', '.mts', '.cts', '.jsx', '.tsx']);
 const IGNORED_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'coverage', '.git']);
 
@@ -91,6 +94,11 @@ export async function analyzeWorkspaceDependencyBoundaries(root, workspaces) {
         continue;
       }
       internalEdges.push(dependency);
+      if (dependency === OPTIONAL_MODULE_PACKAGE && workspace.name !== OPTIONAL_MODULE_PACKAGE) {
+        errors.push(
+          `workspace ${workspace.name} must not depend on optional module ${dependency}; the core must stay module-independent`,
+        );
+      }
       if (workspace.kind === 'package' && target.kind === 'app') {
         errors.push(
           `package workspace ${workspace.name} must not depend on app workspace ${dependency}`,

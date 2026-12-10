@@ -94,6 +94,11 @@ bounded_contexts:
     - lineage
   forbidden:
     - packages/core
+  # Optional modules depend on the core; the core must never depend on them
+  # (enforced by tools/project/lib/dependency-boundaries.mjs).
+  optional_modules:
+    apps:
+      - kuika
   contracts_rule: shared serialization contracts only, not shared business-domain dumping
 
 authority:

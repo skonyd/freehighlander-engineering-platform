@@ -205,7 +205,7 @@ FH-KUIKA Workbench EXECUTE, connector runtime invocation and routine dispatch no
 
 ## Phase 11 — Optional FH-KUIKA Productization Module
 
-Detailed plan: [FH-KUIKA module roadmap](modules/kuika-inspired-productization/ROADMAP.md).
+Detailed plan: [FH-KUIKA module roadmap](../apps/kuika/docs/ROADMAP.md).
 
 FH-KUIKA is an optional module that exposes existing control-plane capabilities through a coherent Studio UX. Preparation is complete through FH-KUIKA-09; authority-bearing activation slices are now eligible post-FH-20 but remain capability/policy gated. Core runtime correctness must not depend on the presence of this module:
 
