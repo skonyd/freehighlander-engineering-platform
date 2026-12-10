@@ -11,11 +11,14 @@ import {
 import type { FailureClass } from '@freehighlander/telemetry';
 import {
   BindingRegistry,
+  ProviderCircuitBreaker,
   ProviderRegistry,
   isAvailabilityFailure,
   resolveBindingPlan,
   type BindingPlan,
   type ProviderAdapter,
+  type ProviderCircuitSnapshot,
+  type ProviderCircuitTransition,
   type ProviderFailureKind,
 } from '@freehighlander/model-runtime';
 import {
@@ -26,6 +29,7 @@ import {
 } from '@freehighlander/orchestration';
 import { TelemetryEmitter, newRunId, type EventSink } from '@freehighlander/telemetry';
 
+import { InMemoryCircuitStore, type CircuitStore } from './circuit-store.js';
 import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
 import type { RunState } from './state-store.js';
 import { evaluateGate, type RunnableWorkflowSpec } from './spec.js';
@@ -63,6 +67,10 @@ export interface RunWorkflowOptions {
   readonly runId?: string;
   /** Continue a run that halted at a HUMAN node; recorded decisions are verified, then applied. */
   readonly resume?: RunState;
+  /** Circuit-breaker state shared across runs (default: in-memory, fresh per run). */
+  readonly circuitStore?: CircuitStore;
+  /** Wall clock in ms for circuit decisions (injectable for tests). */
+  readonly nowMs?: () => number;
   readonly timeoutMs?: number;
   readonly now?: () => Date;
 }
@@ -161,6 +169,50 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       }),
     );
   }
+
+  const circuitStore = options.circuitStore ?? new InMemoryCircuitStore();
+  const nowMs = options.nowMs ?? Date.now;
+  const breakers = new Map<string, ProviderCircuitBreaker>();
+  const breakerFor = (providerId: string): ProviderCircuitBreaker => {
+    let breaker = breakers.get(providerId);
+    if (!breaker) {
+      const snapshot = circuitStore.load(providerId);
+      breaker = snapshot
+        ? ProviderCircuitBreaker.fromSnapshot(spec.circuitBreaker, snapshot)
+        : new ProviderCircuitBreaker(spec.circuitBreaker);
+      breakers.set(providerId, breaker);
+    }
+    return breaker;
+  };
+  const circuitEvent = async (
+    providerId: string,
+    update: { snapshot: ProviderCircuitSnapshot; transition?: ProviderCircuitTransition },
+    nodeMeta: { node: { id: string; type: string } },
+    nodeId: string,
+  ): Promise<void> => {
+    await circuitStore.save(providerId, update.snapshot);
+    if (!update.transition) return;
+    const type =
+      update.transition.to === 'OPEN'
+        ? 'provider.circuit.opened'
+        : update.transition.to === 'HALF_OPEN'
+          ? 'provider.circuit.half_opened'
+          : 'provider.circuit.closed';
+    await emitter.emit(
+      type,
+      { nodeId, reason: update.transition.reason },
+      {
+        ...nodeMeta,
+        provider: {
+          id: providerId,
+          circuitState: update.snapshot.state,
+          ...(update.snapshot.nextProbeAtMs === undefined
+            ? {}
+            : { nextProbeAtMs: update.snapshot.nextProbeAtMs }),
+        },
+      },
+    );
+  };
 
   const outputs = new Map<string, string>(Object.entries(resume?.outputs ?? {}));
   const details = new Map<string, string>(Object.entries(resume?.details ?? {}));
@@ -328,6 +380,27 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       let lastFailureClass: FailureClass = 'unknown';
       for (const [index, attempt] of attempts.entries()) {
         const target = providerFor(attempt.providerId);
+        const breaker = breakerFor(attempt.providerId);
+        const gate = breaker.beforeRequest(nowMs());
+        if (gate.transition) {
+          await circuitEvent(attempt.providerId, gate, nodeMeta, node.id);
+        }
+        if (!gate.allowed) {
+          // Open circuit: skip without calling the provider (availability routing, not result shopping).
+          lastDetail = `provider circuit open (${attempt.providerId})`;
+          lastFailureClass = 'provider';
+          await emitter.emit(
+            'provider.unavailable',
+            {
+              nodeId: node.id,
+              bindingId: attempt.bindingId ?? null,
+              reason: 'CIRCUIT_OPEN',
+              nextProbeAtMs: gate.snapshot.nextProbeAtMs ?? null,
+            },
+            { ...nodeMeta, provider: { id: attempt.providerId, available: false } },
+          );
+          continue;
+        }
         const egress = prepareProviderEgress(options.dataPolicy, {
           packetId: `${runId}:${node.id}:${index}`,
           providerId: attempt.providerId,
@@ -399,6 +472,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
             { nodeId: node.id, outputHash, bytes: Buffer.byteLength(response.output) },
             { ...nodeMeta, artifactIds: [outputHash] },
           );
+          await circuitEvent(attempt.providerId, breaker.recordSuccess(nowMs()), nodeMeta, node.id);
           set(node.id, 'PASSED');
           succeeded = true;
           break;
@@ -421,6 +495,15 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
               },
             },
           );
+          if (kind !== undefined) {
+            const retryAfterMs = (error as { retryAfterMs?: number }).retryAfterMs;
+            await circuitEvent(
+              attempt.providerId,
+              breaker.recordFailure(kind, nowMs(), retryAfterMs),
+              nodeMeta,
+              node.id,
+            );
+          }
           // Only availability failures may advance the chain. Semantic/malformed/unknown
           // failures never shop for another model's answer.
           if (kind === undefined || !isAvailabilityFailure(kind)) break;

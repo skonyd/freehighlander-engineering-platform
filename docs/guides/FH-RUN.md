@@ -23,6 +23,7 @@ kapalı kalır (fail-closed); sağlayıcı hataları ham mesaj sızdırmadan sı
 npm run fh -- run <workflow.yaml|json> --task "<metin>" [seçenekler]
 npm run fh -- run decide <runId> --node <id> [--approve|--deny --by "<ad>"]
 npm run fh -- run resume <runId>
+npm run fh -- run circuits [--reset <providerId>|--reset-all]
 ```
 
 | Seçenek | Anlam |
@@ -80,6 +81,26 @@ aday atlanır. API anahtarı: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (yoksa `FH_P
 Provider/binding kimlikleri 3–128 karakter olmalıdır. Çevrimdışı demo:
 `examples/workflows/plan-review-fallback.yaml`.
 
+## Devre kesici (circuit breaker) ve bekleme süresi
+
+Her sağlayıcı için bir devre kesici çalışır ve durumu `.freehighlander/runtime/circuits.json` (0600)
+içinde **run'lar arasında** saklanır:
+
+```yaml
+circuitBreaker: { failureThreshold: 3, openDurationMs: 60000 }   # varsayılanlar
+```
+
+- Art arda `failureThreshold` kadar **erişilebilirlik** hatasından sonra devre `OPEN` olur; sağlayıcı
+  `openDurationMs` (ve varsa `Retry-After`) boyunca **hiç çağrılmaz**, zincirdeki sonraki adaya geçilir
+  (`provider.unavailable` / `reason: CIRCUIT_OPEN`).
+- Süre dolunca tek bir `HALF_OPEN` deneme yapılır; başarılıysa `CLOSED`, başarısızsa yeniden `OPEN`.
+  Böylece birincil sağlayıcıya geri dönüş otomatik ve güvenlidir.
+- Semantic/malformed hatalar devreyi **tetiklemez** (çekirdek ilke). Tüm adayların devresi açıksa düğüm
+  model çağrılmadan `FAILED` olur.
+- Telemetri: `provider.circuit.opened | half_opened | closed`.
+- Operatör: `fh run circuits` durumu listeler; `--reset <id>` / `--reset-all` devreyi sıfırlar.
+  Bozuk `circuits.json` sessizce sıfırlanmaz, hata verir (fail-closed).
+
 ## İnsan kararı ve devam (resume)
 
 `HUMAN` düğümü run'ı durdurur (`HUMAN_REQUIRED`, çıkış kodu 2) ve durumu
@@ -114,6 +135,6 @@ Demo: `examples/workflows/plan-human-gate.yaml`.
 ## Bilinen sınırlar (sonraki adımlar)
 
 - Düğümler sıralı çalışır; `PARALLEL`/`LOOP`/`DEBATE` yok.
-- Devre kesici (circuit breaker) ve cooldown/geri dönüş (`quota-aware-failover`) henüz bağlı değil; fallback her düğümde sıfırdan denenir.
+- `quota-aware-failover` (kalıcı fallback durumu / `ASK_BEFORE_RETURN` politikaları) henüz bağlı değil; geri dönüş devre kesicinin yarı-açık denemesiyle otomatiktir.
 - `resume` yalnızca HUMAN kararı sonrası devamı kapsar; çökme sonrası düğüm-içi kurtarma (replay) yok.
 - Lineage/replay entegrasyonu yok; artifact hash'leri telemetride tutulur.

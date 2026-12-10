@@ -5,9 +5,11 @@ import { parseFhResumeArgs, runFhResume } from './project/lib/fh-resume-command.
 if (process.argv[2] === 'run') {
   try {
     const {
+      executeFhCircuits,
       executeFhDecide,
       executeFhResume,
       executeFhRun,
+      formatCircuits,
       formatDecideSummary,
       formatRunSummary,
       parseFhRunArgs,
@@ -16,6 +18,10 @@ if (process.argv[2] === 'run') {
     const { findRepoRoot } = await import('./project/lib/state.mjs');
     const parsed = parseFhRunArgs(process.argv.slice(3));
     const root = await findRepoRoot();
+    if (parsed.command === 'circuits') {
+      console.log(formatCircuits(await executeFhCircuits({ parsed, root })));
+      process.exit(0);
+    }
     if (parsed.command === 'decide') {
       const decided = await executeFhDecide({ parsed, root });
       console.log(formatDecideSummary(decided, parsed));

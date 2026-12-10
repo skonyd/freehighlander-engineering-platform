@@ -113,6 +113,7 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [x] zod 4.6.7 (GHSA-mrhx-c7xc-m3w5), completed planning docs archived to `docs/archive/`, README quick start
 - [x] `fh run`: provider/binding plans + availability-only fallback (offline demo: `plan-review-fallback.yaml`)
 - [x] `fh run`: HUMAN decision (exact-binding approval request, stale/forged rejection) + resume
-- [ ] `fh run` next: circuit breaker/cooldown, PARALLEL/LOOP/DEBATE nodes, lineage/replay
+- [x] `fh run`: per-provider circuit breaker with persisted cooldown (`fh run circuits`)
+- [ ] `fh run` next: PARALLEL/LOOP/DEBATE nodes, lineage/replay
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`

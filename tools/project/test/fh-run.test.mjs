@@ -7,9 +7,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
   buildNamedProviders,
+  executeFhCircuits,
   executeFhDecide,
   executeFhResume,
   executeFhRun,
+  formatCircuits,
   formatDecideSummary,
   formatRunSummary,
   isLocalEndpoint,
@@ -217,4 +219,49 @@ test('decide/resume argument parsing', () => {
   assert.equal(ok.command, 'resume');
   assert.equal(ok.allowRemoteEgress, true);
   assert.equal(parseFhRunArgs(['decide', 'abcdefgh-1', '--node', 'n', '--deny']).decision, 'DENY');
+});
+
+test('circuits command lists and resets persisted breaker state', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-circuits-'));
+  try {
+    assert.match(
+      formatCircuits(
+        await executeFhCircuits({ parsed: parseFhRunArgs(['circuits']), root, nowMs: 0 }),
+      ),
+      /no circuit state/,
+    );
+    const { openFileCircuitStore } = await import('../../../packages/runner/dist/index.js');
+    const store = await openFileCircuitStore(
+      path.join(root, '.freehighlander', 'runtime', 'circuits.json'),
+    );
+    await store.save('alpha', {
+      state: 'OPEN',
+      consecutiveAvailabilityFailures: 3,
+      openedAtMs: 0,
+      nextProbeAtMs: 30_000,
+    });
+    await store.save('beta', { state: 'CLOSED', consecutiveAvailabilityFailures: 0 });
+    const listed = formatCircuits(
+      await executeFhCircuits({ parsed: parseFhRunArgs(['circuits']), root, nowMs: 10_000 }),
+    );
+    assert.match(listed, /alpha\s+OPEN\s+failures=3\s+next probe in 20s/);
+    const one = await executeFhCircuits({
+      parsed: parseFhRunArgs(['circuits', '--reset', 'alpha']),
+      root,
+      nowMs: 0,
+    });
+    assert.deepEqual(Object.keys(one.circuits), ['beta']);
+    assert.match(formatCircuits(one), /reset: alpha/);
+    const all = await executeFhCircuits({
+      parsed: parseFhRunArgs(['circuits', '--reset-all']),
+      root,
+      nowMs: 0,
+    });
+    assert.deepEqual(all.circuits, {});
+    assert.throws(() => parseFhRunArgs(['circuits', '--reset']), /requires a value/);
+    assert.throws(() => parseFhRunArgs(['circuits', '--reset', 'a', '--reset-all']), /either/);
+    assert.throws(() => parseFhRunArgs(['circuits', '--x']), /unknown option/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

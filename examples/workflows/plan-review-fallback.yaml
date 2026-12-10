@@ -5,6 +5,7 @@ id: plan-review-fallback
 version: 1.0.0
 classification: INTERNAL
 riskTier: NORMAL
+circuitBreaker: { failureThreshold: 2, openDurationMs: 30000 } # open after 2 availability failures, probe again after 30s
 
 providers:
   primary: { type: mock, failWith: quota_exhausted }

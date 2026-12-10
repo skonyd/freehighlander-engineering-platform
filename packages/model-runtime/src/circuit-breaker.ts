@@ -47,6 +47,20 @@ export class ProviderCircuitBreaker {
     validatePolicy(policy);
   }
 
+  /** Rebuild a breaker from a persisted snapshot (e.g. across CLI processes). Fails closed on bad data. */
+  static fromSnapshot(
+    policy: ProviderCircuitBreakerPolicy,
+    snapshot: ProviderCircuitSnapshot,
+  ): ProviderCircuitBreaker {
+    const breaker = new ProviderCircuitBreaker(policy);
+    validateSnapshot(snapshot);
+    breaker.#state = snapshot.state;
+    breaker.#consecutiveAvailabilityFailures = snapshot.consecutiveAvailabilityFailures;
+    breaker.#openedAtMs = snapshot.openedAtMs;
+    breaker.#nextProbeAtMs = snapshot.nextProbeAtMs;
+    return breaker;
+  }
+
   snapshot(): ProviderCircuitSnapshot {
     return {
       state: this.#state,
@@ -212,6 +226,24 @@ function validatePolicy(policy: ProviderCircuitBreakerPolicy): void {
   }
   if (!Number.isFinite(policy.openDurationMs) || policy.openDurationMs < 1) {
     throw new Error('openDurationMs must be positive');
+  }
+}
+
+function validateSnapshot(snapshot: ProviderCircuitSnapshot): void {
+  if (!['CLOSED', 'OPEN', 'HALF_OPEN'].includes(snapshot.state)) {
+    throw new Error('circuit snapshot state is invalid');
+  }
+  if (
+    !Number.isInteger(snapshot.consecutiveAvailabilityFailures) ||
+    snapshot.consecutiveAvailabilityFailures < 0
+  ) {
+    throw new Error('circuit snapshot failure count is invalid');
+  }
+  for (const value of [snapshot.openedAtMs, snapshot.nextProbeAtMs]) {
+    if (value !== undefined) validateNow(value);
+  }
+  if (snapshot.state === 'OPEN' && snapshot.nextProbeAtMs === undefined) {
+    throw new Error('open circuit snapshot requires nextProbeAtMs');
   }
 }
 

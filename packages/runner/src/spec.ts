@@ -10,6 +10,16 @@ export type GateSpec =
   | { readonly type: 'contains'; readonly value: string }
   | { readonly type: 'regex'; readonly pattern: string };
 
+export interface CircuitBreakerSpec {
+  readonly failureThreshold: number;
+  readonly openDurationMs: number;
+}
+
+export const DEFAULT_CIRCUIT_BREAKER: CircuitBreakerSpec = {
+  failureThreshold: 3,
+  openDurationMs: 60_000,
+};
+
 export type RiskTier = 'NORMAL' | 'HIGH' | 'CRITICAL';
 
 export interface RoleSpec {
@@ -39,6 +49,7 @@ export interface RunnableWorkflowSpec {
   readonly workflow: PublishedWorkflow;
   readonly classification: DataClassification;
   readonly riskTier: RiskTier;
+  readonly circuitBreaker: CircuitBreakerSpec;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
   readonly bindings: Readonly<Record<string, BindingSpec>>;
   readonly roles: Readonly<Record<string, RoleSpec>>;
@@ -174,6 +185,18 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     throw new Error('riskTier must be NORMAL, HIGH or CRITICAL');
   }
 
+  const breaker = asRecord(doc.circuitBreaker ?? {}, 'circuitBreaker');
+  const circuitBreaker: CircuitBreakerSpec = {
+    failureThreshold: Number(breaker.failureThreshold ?? DEFAULT_CIRCUIT_BREAKER.failureThreshold),
+    openDurationMs: Number(breaker.openDurationMs ?? DEFAULT_CIRCUIT_BREAKER.openDurationMs),
+  };
+  if (!Number.isInteger(circuitBreaker.failureThreshold) || circuitBreaker.failureThreshold < 1) {
+    throw new Error('circuitBreaker.failureThreshold must be a positive integer');
+  }
+  if (!Number.isFinite(circuitBreaker.openDurationMs) || circuitBreaker.openDurationMs < 1) {
+    throw new Error('circuitBreaker.openDurationMs must be a positive number');
+  }
+
   const workflow = publishWorkflow({
     id: asString(doc.id, 'id'),
     version: asString(doc.version, 'version'),
@@ -185,6 +208,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     workflow,
     classification: classification as DataClassification,
     riskTier: riskTier as RiskTier,
+    circuitBreaker,
     providers,
     bindings,
     roles,
