@@ -75,6 +75,10 @@ Bütçe/zaman aşımı dolarsa düğüm başarısız olur (asla "geçti" sayılm
 
 ## 6. İncele, onayla ya da reddet
 
+> **Önemli:** insan kararı, `HUMAN` düğümünün **doğrudan öncüllerinin** çıktılarına bağlanır. Workflow'unda `approve`
+> yalnızca `review`'den besleniyorsa, ekranda diff ve test sonucu değil yalnızca modelin özeti görünür. Şablondaki
+> gibi `diff → approve` ve `test → approve` kenarlarını ekle; `fh run check` eksikse uyarır.
+
 ```bash
 npm run fh -- run decide <runId> --node approve                              # diff + modelin kararını gör
 npm run fh -- run decide <runId> --node approve --approve --by <adın>        # parolanı sorar (ya da --deny)

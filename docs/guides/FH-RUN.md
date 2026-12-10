@@ -382,6 +382,8 @@ Güvenlik özellikleri:
 
 - Onay isteği **tam bağlıdır**: workflow hash'i, çözülmüş binding planları, risk katmanı ve insanın
   incelediği üst düğüm çıktıları istek hash'ine girer (`createHumanApprovalRequest`).
+- **Kanıt neyse onay odur:** karar, `HUMAN` düğümünün doğrudan öncüllerinin çıktılarına bağlanır; diff ve test sonucunu görmek
+  istiyorsan onları `approve`'a doğrudan bağla (`{ from: diff, to: approve }`). `fh run check` eksik bağı uyarı olarak bildirir.
 - Karar **imzalıdır** (Ed25519). Onaylayıcı anahtarı `fh approver init` ile oluşturulur: özel anahtar senin
   parolanla şifrelenir ve repo dışında durur; `decide` parolayı yalnızca etkileşimli terminalden alır.
   Güvenilen onaylayıcılar `.freehighlander/approvers.json` zincirindedir (ilk kayıt kök, sonrakiler mevcut bir
