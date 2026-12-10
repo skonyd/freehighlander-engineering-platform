@@ -459,7 +459,24 @@ node can ask for a **read-only snapshot** instead:
   Remote providers still need the signed egress override like any other data.
 - Telemetry (`context.packet.built`, `kind: repo-snapshot`) records the revision and each file's hash and size,
   never the content. `fh run check` reports a provider that may not receive the context.
-- Not yet: provider-run tools with their own read access to a worktree, and git-aware modes (planned).
+
+### `mode: worktree-read` (the provider's own read tools)
+
+```yaml
+- { id: plan, kind: MODEL, role: planner, repoContext: { mode: worktree-read, paths: [src/] } }
+```
+
+The provider's CLI runs with a **filtered, read-only export** of the committed tree as its working directory and
+explores it with its own read tools (`paths` are only a "start here" hint). It never sees `.git`, cannot write,
+run a shell/git or reach the network: the operator registers a read-only tool profile per CLI as
+`worktree_read_args` in `.freehighlander/cli-providers.yaml` (Claude Code: `Read,Grep,Glob` only; Codex: its
+read-only sandbox), and grants `providers.<id>.mode: worktree-read` in `repo-access.yaml` (implies `snapshot`).
+
+- The export applies the same filters as snapshots (denied paths, env/key files, secret patterns, binaries, size
+  caps `workspaceMax*`), is removed after the node, and its `treeHash` + file count are recorded in telemetry
+  (`kind: repo-worktree`), so the exact tree a model could read is auditable.
+- A provider without a `worktree_read_args` profile refuses the call; `fh run check` reports it before the run.
+- Not yet: write access / git for the provider (`worktree-write`), planned.
 
 ## Handing a role to another model mid-run (`reassign`)
 

@@ -53,7 +53,8 @@ nodes:
   - { id: install, kind: COMMAND, command: { action: run, id: install, timeoutMs: 600000 } }
   - { id: test, kind: COMMAND, command: { action: run, id: test, timeoutMs: 600000 } }
   - { id: diff, kind: COMMAND, command: { action: diff } }
-  - { id: review, kind: MODEL, role: reviewer }
+  # the reviewer can check claims against the real code instead of trusting the diff alone
+  - { id: review, kind: MODEL, role: reviewer, repoContext: { mode: worktree-read } }
   - { id: approve, kind: HUMAN }
 
 edges:
