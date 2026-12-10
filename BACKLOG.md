@@ -118,3 +118,20 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [ ] `fh run` next: LOOP/DEBATE nodes, lineage/replay
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`
+
+## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %32
+
+- [x] 1.1 Orkestrasyon çekirdeği (`fh run`)
+- [ ] 1.2 Sağlayıcılar: Gemini'yi CLI'ya bağla; Claude/OpenAI doğal adaptörü veya geçit dokümanı
+- [ ] 1.3 Yapılandırılmış model çıktısı + inceleme kararı (şema doğrulamalı)
+- [ ] 1.4 Bütçe / zaman aşımı / iptal
+- [ ] 1.5 Yan etkili düğümler (worktree dosya düzenleme, Git, komut/test) — control-plane kapıları üzerinden
+- [ ] 1.6 "Üreten ≠ inceleyen" bağımsızlık kuralı
+- [ ] 1.7 Onay bütünlüğü (imzalı karar / ayrı kanal)
+- [ ] 1.8 Pilot görev + kılavuz
+
+## Hedef 2 — Ortak veri ve ajanlar arası tartışma (Hedef 1'den sonra) — ≈ %8
+
+- [ ] 2.1 DEBATE düğümü - [ ] 2.2 Ortak bağlam/bellek - [ ] 2.3 LOOP - [ ] 2.4 Model quorum - [ ] 2.5 Lineage/replay
+
+FH-KUIKA bu iki hedeften sonra, opsiyonel olarak ele alınır.
