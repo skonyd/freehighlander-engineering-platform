@@ -288,7 +288,10 @@ test('schemas outside the supported subset are rejected when the workflow loads'
   for (let i = 0; i < 12; i += 1) deep = { type: 'array', items: deep };
   assert.throws(bad(deep), /nested too deeply/);
   assert.throws(() => parseRunnableWorkflow(raw({ type: 'json' })), /schema must be an object/);
-  assert.throws(() => parseRunnableWorkflow(raw({ type: 'xml' })), /must be text, verdict or json/);
+  assert.throws(
+    () => parseRunnableWorkflow(raw({ type: 'xml' })),
+    /must be text, verdict, changes or json/,
+  );
   assert.throws(
     () => parseRunnableWorkflow(raw({ type: 'verdict', repairAttempts: 9 })),
     /between 0 and 3/,

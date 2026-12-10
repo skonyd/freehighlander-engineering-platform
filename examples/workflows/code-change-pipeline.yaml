@@ -1,0 +1,56 @@
+# Multi-model change pipeline: strong model plans, cheap/local model writes the change, the change is
+# applied in an ISOLATED git worktree (your checkout is never touched), a registered command checks it,
+# the diff is reviewed by a strong model with a machine-readable verdict, and a human gives the final
+# signed approval. Nothing is committed or pushed by this workflow.
+#
+#   npm run fh -- run examples/workflows/code-change-pipeline.yaml --task "Add a health note" [--repo <path>]
+#
+# Offline demo: providers below are mocks. Swap them for { type: openai-compatible, baseUrl: ... }.
+id: code-change-pipeline
+version: 1.0.0
+classification: INTERNAL
+riskTier: HIGH
+
+providers:
+  strong: { type: mock, mockVerdict: PASS }
+  cheap:
+    type: mock
+    mockJson:
+      summary: Add a health marker file
+      files:
+        - { path: docs/health.txt, content: "ok\n" }
+
+bindings:
+  planner-strong: { provider: strong, model: strong-model }
+  coder-cheap: { provider: cheap, model: cheap-model }
+  reviewer-strong: { provider: strong, model: strong-model }
+
+roles:
+  planner:
+    bindings: [planner-strong]
+    instructions: Write a short, numbered implementation plan for the task.
+  coder:
+    bindings: [coder-cheap]
+    instructions: Implement the plan above. Reply with the complete new content of every file you change.
+    output: { type: changes, repairAttempts: 1 }
+  reviewer:
+    bindings: [reviewer-strong]
+    instructions: Review the diff against the plan. Be strict; give concrete reasons.
+    output: { type: verdict, repairAttempts: 1 }
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: code, kind: MODEL, role: coder }
+  - { id: apply, kind: COMMAND, command: { action: apply-changes, from: code } }
+  - { id: check, kind: COMMAND, command: { action: run, id: check, timeoutMs: 120000 } }
+  - { id: diff, kind: COMMAND, command: { action: diff } }
+  - { id: review, kind: MODEL, role: reviewer }
+  - { id: approve, kind: HUMAN }
+
+edges:
+  - { from: plan, to: code }
+  - { from: code, to: apply }
+  - { from: apply, to: check }
+  - { from: check, to: diff }
+  - { from: diff, to: review }
+  - { from: review, to: approve }

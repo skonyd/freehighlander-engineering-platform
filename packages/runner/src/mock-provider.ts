@@ -13,6 +13,7 @@ export class MockProviderAdapter implements ProviderAdapter {
     readonly id: string = 'mock',
     private readonly failWith?: string,
     private readonly mockVerdict: VerdictValue = 'PASS',
+    private readonly mockJson?: unknown,
   ) {}
 
   capabilities(): ReadonlySet<ProviderCapability> {
@@ -42,12 +43,13 @@ export class MockProviderAdapter implements ProviderAdapter {
 
   /** Offline stand-in for a model that obeys the output contract embedded in the prompt. */
   private structuredReply(input: string): string | undefined {
-    const contract = /FH_OUTPUT_CONTRACT:(verdict|json)/.exec(input);
+    const contract = /FH_OUTPUT_CONTRACT:(verdict|json|changes)/.exec(input);
     const line = /^FH_OUTPUT_SCHEMA:(.*)$/m.exec(input);
     if (!contract || !line) return undefined;
     if (contract[1] === 'verdict') {
       return JSON.stringify({ verdict: this.mockVerdict, reasons: [`mock ${this.mockVerdict}`] });
     }
+    if (this.mockJson !== undefined) return JSON.stringify(this.mockJson);
     return JSON.stringify(sampleFromSchema(parseSchemaLite(JSON.parse(line[1] as string))));
   }
 }

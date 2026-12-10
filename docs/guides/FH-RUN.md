@@ -83,6 +83,36 @@ aday atlanır. API anahtarı: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (yoksa `FH_P
 Provider/binding kimlikleri 3–128 karakter olmalıdır. Çevrimdışı demo:
 `examples/workflows/plan-review-fallback.yaml`.
 
+## Çalışma alanı ve yan etkili düğümler (`COMMAND`)
+
+Kod değişikliği ve test koşturma `COMMAND` düğümleriyle yapılır; hepsi **izole bir git worktree'sinde** çalışır,
+asıl checkout'unuza dokunulmaz. Modelin çıktısı yalnızca doğrulanmış **veridir** (`output: changes`), komut
+tanımlayamaz.
+
+```yaml
+roles:
+  coder: { bindings: [coder-cheap], instructions: "...", output: { type: changes } }
+nodes:
+  - { id: code,  kind: MODEL,   role: coder }
+  - { id: apply, kind: COMMAND, command: { action: apply-changes, from: code } }   # modelin dosyalarını worktree'ye yazar
+  - { id: check, kind: COMMAND, command: { action: run, id: test, timeoutMs: 300000 } }   # operatörün kayıtlı komutu
+  - { id: diff,  kind: COMMAND, command: { action: diff } }                          # değişiklik kanıtı + bütçe denetimi
+  - { id: review, kind: MODEL,  role: reviewer }                                     # diff'i inceler (output: verdict)
+  - { id: approve, kind: HUMAN }                                                     # imzalı son onay
+```
+
+- **Komut kaydı:** `run` yalnızca `.freehighlander/commands.yaml` içindeki kimlikleri çalıştırabilir (sabit
+  executable + argümanlar, **shell yok**, izinli ortam değişkenleri, zaman aşımı). Dosya CODEOWNERS ile
+  korunur; workflow ya da model komut ekleyemez/değiştiremez. `change_budget` (izinli/yasaklı yol önekleri, dosya
+  ve satır sınırları) `diff` düğümünde denetlenir; ihlal ya da boş diff düğümü **başarısız** yapar.
+- **Hedef repo:** `--repo <yol>` (varsayılan: bu repo) HEAD'inde detached worktree açılır; kayıt dosyası
+  `--commands <dosya>` ile değiştirilebilir. Worktree yolu çıktı özetindedir; incelemek için
+  `git -C <worktree> diff HEAD`.
+- **Devam (resume):** worktree referansı `state.json` içinde saklanır; `resume` aynı worktree'ye yeniden bağlanır.
+- **Commit/push yok** (bu aşamada); `COMMAND` düğümleri `PARALLEL` kapsamında kullanılamaz.
+- Güvenlik modeli ve sınırlar (komutlar sizin yetkinizle çalışır, OS düzeyinde izolasyon yok):
+  [WORKSPACE-EFFECTS](../security/WORKSPACE-EFFECTS.md). Demo: `examples/workflows/code-change-pipeline.yaml`.
+
 ## Bütçe, zaman aşımı ve iptal
 
 ```yaml

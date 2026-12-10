@@ -1,0 +1,23 @@
+# Operator-owned registry of commands that workflow COMMAND nodes may run (`run` action).
+# Workflow files and model output can only reference ids defined here; they can never supply an
+# executable or arguments. Commands run without a shell, inside the isolated worktree, with only the
+# allowlisted environment variables. Changes to this file are covered by CODEOWNERS review.
+schema_version: 1
+
+commands:
+  # Harmless default so the shipped examples run anywhere; replace with your project's checks, e.g.
+  #   test:      { executable: npm, args: [test] }
+  #   typecheck: { executable: npm, args: [run, typecheck] }
+  check: { executable: git, args: [status, --short] }
+
+inherited_env: [PATH]
+
+# The most a run may change in the workspace. Violations fail the `diff` node (fail-closed).
+change_budget:
+  allowedPathPrefixes: []            # empty = any path that is not forbidden
+  forbiddenPathPrefixes: [.git/, .github/, .freehighlander/, node_modules/]
+  maxChangedFiles: 20
+  maxAddedLines: 2000
+  maxDeletedLines: 2000
+  allowBinary: false
+  allowGenerated: false

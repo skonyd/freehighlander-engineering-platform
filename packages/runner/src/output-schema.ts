@@ -46,6 +46,7 @@ export const VERDICT_SCHEMA: JsonSchemaLite = {
 export type OutputSpec =
   | { readonly type: 'text' }
   | { readonly type: 'verdict'; readonly repairAttempts: number }
+  | { readonly type: 'changes'; readonly repairAttempts: number }
   | { readonly type: 'json'; readonly schema: JsonSchemaLite; readonly repairAttempts: number };
 
 export const DEFAULT_REPAIR_ATTEMPTS = 1;
@@ -254,7 +255,7 @@ export function parseStructuredReply(reply: string, schema: JsonSchemaLite): Str
 /** Prompt suffix describing the contract; the schema line is machine-readable for test providers. */
 export function outputContractPrompt(spec: OutputSpec): string {
   if (spec.type === 'text') return '';
-  const schema = spec.type === 'verdict' ? VERDICT_SCHEMA : spec.schema;
+  const schema = schemaOf(spec) as JsonSchemaLite;
   return [
     `Output contract (FH_OUTPUT_CONTRACT:${spec.type}): reply with ONLY one JSON document, no prose, matching this schema.`,
     `FH_OUTPUT_SCHEMA:${JSON.stringify(schema)}`,
@@ -263,7 +264,9 @@ export function outputContractPrompt(spec: OutputSpec): string {
 
 export function schemaOf(spec: OutputSpec): JsonSchemaLite | undefined {
   if (spec.type === 'text') return undefined;
-  return spec.type === 'verdict' ? VERDICT_SCHEMA : spec.schema;
+  if (spec.type === 'verdict') return VERDICT_SCHEMA;
+  if (spec.type === 'changes') return CHANGES_SCHEMA;
+  return spec.schema;
 }
 
 /** Minimal valid instance of a schema (used by the offline mock provider). */
@@ -305,3 +308,30 @@ export class StructuredOutputError extends Error {
     this.name = 'StructuredOutputError';
   }
 }
+
+export const MAX_CHANGE_FILES = 50;
+export const MAX_CHANGE_FILE_BYTES = 200_000;
+
+/** Contract a model must follow to propose file changes (`output: { type: changes }`). */
+export const CHANGES_SCHEMA: JsonSchemaLite = parseSchemaLite({
+  type: 'object',
+  properties: {
+    summary: { type: 'string', minLength: 1, maxLength: 2000 },
+    files: {
+      type: 'array',
+      minItems: 1,
+      maxItems: MAX_CHANGE_FILES,
+      items: {
+        type: 'object',
+        properties: {
+          path: { type: 'string', minLength: 1, maxLength: 300 },
+          content: { type: 'string', maxLength: MAX_CHANGE_FILE_BYTES },
+        },
+        required: ['path', 'content'],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ['summary', 'files'],
+  additionalProperties: false,
+});

@@ -325,6 +325,7 @@ test('registered command executor is shell-free bounded and normalizes success f
         executable: 'node',
         args: ['-e', "process.stdout.write('before');process.stderr.write('bad');process.exit(3)"],
       },
+      { id: 'missing-exe', executable: 'fh-definitely-missing-binary', args: [] },
       {
         id: 'node-timeout',
         executable: 'node',
@@ -355,7 +356,15 @@ test('registered command executor is shell-free bounded and normalizes success f
   );
   assert.equal(failed.status, 'FAILED');
   assert.equal(failed.failureKind, 'COMMAND_FAILED');
-  assert.equal(failed.output, '{"stderr":"","stdout":""}');
+  // a failed command keeps its (bounded) output: a failing test log is the evidence reviewers need
+  assert.equal(failed.output, '{"stderr":"bad","stdout":"before"}');
+
+  // spawn failures carry no stdout/stderr at all: output normalizes to empty strings
+  const unspawnable = await executor.execute(
+    request(handle, 'COMMAND', { schemaVersion: 1, commandId: 'missing-exe' }),
+  );
+  assert.equal(unspawnable.failureKind, 'COMMAND_FAILED');
+  assert.equal(unspawnable.output, '{"stderr":"","stdout":""}');
 
   const timedOut = await executor.execute(
     request(handle, 'COMMAND', { schemaVersion: 1, commandId: 'node-timeout' }, { timeoutMs: 10 }),

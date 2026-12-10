@@ -17,12 +17,12 @@ güçlü model: plan → ucuz/yerel model: kod değişikliği (izole worktree) �
 | 1.2 | Sağlayıcı kapsamı: OpenAI uyumlu (yerel/açık ağırlıklı dahil) ✓; Gemini adaptörü var ama CLI'ya bağlı değil; Claude/OpenAI doğal API adaptörü yok | 5 | Kısmi | %50 |
 | 1.3 | Yapılandırılmış model çıktısı ve inceleme kararı (şema doğrulamalı PASS/FAIL/NEEDS_HUMAN + gerekçe, onarım) | 10 | Bitti (`output: verdict\|json`) | %100 |
 | 1.4 | Bütçe (token/maliyet/çağrı/süre), düğüm zaman aşımı, iptal | 8 | Bitti (run + rol kapsamı; sağlayıcı/dönem kapsamı ve insan override'ı sonraya) | %90 |
-| 1.5 | Yan etkili düğümler: izole worktree'de dosya düzenleme, Git, deterministik komut/test — control-plane yetki kapıları + sandbox politikası üzerinden | 25 | Yürütücü altyapısı var (control-plane), runner entegrasyonu yok | %10 |
+| 1.5 | Yan etkili düğümler: izole worktree'de dosya düzenleme, deterministik komut/test, diff kanıtı — control-plane worktree/sandbox/değişiklik bütçesi üzerinden | 25 | 1.5a bitti (`COMMAND`: apply-changes / run / diff). Kalan: GIT_WRITE kapılı commit, OS düzeyinde izolasyon | %70 |
 | 1.6 | "Üreten ≠ inceleyen" bağımsızlık kuralının runner'da zorlanması | 5 | Başlanmadı | %0 |
 | 1.7 | Onay bütünlüğü: parola korumalı Ed25519 imzalı karar + güven zinciri (ajan kendi çıktısını onaylayamaz) | 7 | Bitti; kök sabitleme (git HEAD karşılaştırması), imzalı override, donanım anahtarı sonraya | %85 |
 | 1.8 | Pilot görev: gerçek bir repoda uçtan uca koşu + kılavuz | 10 | Başlanmadı | %0 |
 
-**Hedef 1 toplam: ≈ %55** — ağırlıklı ortalama (0,9×30 + 0,5×5 + 1,0×10 + 0,9×8 + 0,1×25 + 0,85×7 = 55,2 / 100). Bu bir efor tahminidir, takvim sözü değildir.
+**Hedef 1 toplam: ≈ %70** — ağırlıklı ortalama (0,9×30 + 0,5×5 + 1,0×10 + 0,9×8 + 0,7×25 + 0,85×7 = 70,2 / 100). Bu bir efor tahminidir, takvim sözü değildir.
 
 ### Hedef 2 — Ortak veri ve ajanlar arası tartışma (Hedef 1 bitince)
 

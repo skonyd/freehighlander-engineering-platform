@@ -388,9 +388,14 @@ export function createLocalCommandActivityExecutor(
           output: normalizeCommandOutput(result.stdout, result.stderr),
         };
       } catch (error) {
+        // Keep the (bounded) output of a failed command: a failing test log is the evidence a
+        // reviewer or human needs. execFile caps it at maxBuffer.
+        // [x].join('') maps a missing value to '' and stringifies buffers, without extra branches.
+        const stdout = [Reflect.get(Object(error), 'stdout')].join('');
+        const stderr = [Reflect.get(Object(error), 'stderr')].join('');
         return {
           status: 'FAILED',
-          output: normalizeCommandOutput('', ''),
+          output: normalizeCommandOutput(stdout, stderr),
           failureKind: isKilledProcessError(error) ? 'COMMAND_TIMEOUT' : 'COMMAND_FAILED',
         };
       }
