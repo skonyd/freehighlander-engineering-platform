@@ -25,6 +25,7 @@ import {
   createInitialNodeStates,
   propagateWorkflowStates,
   transitionNodeState,
+  type WorkflowDefinitionNode,
   type WorkflowNodeState,
 } from '@freehighlander/orchestration';
 import { TelemetryEmitter, newRunId, type EventSink } from '@freehighlander/telemetry';
@@ -32,7 +33,7 @@ import { TelemetryEmitter, newRunId, type EventSink } from '@freehighlander/tele
 import { InMemoryCircuitStore, type CircuitStore } from './circuit-store.js';
 import { buildNodeApprovalRequest, evidenceHashOf, type PendingHuman } from './approval.js';
 import type { RunState } from './state-store.js';
-import { evaluateGate, type RunnableWorkflowSpec } from './spec.js';
+import { DEFAULT_PARALLEL_CONCURRENCY, evaluateGate, type RunnableWorkflowSpec } from './spec.js';
 
 export interface NamedProvider {
   readonly adapter: ProviderAdapter;
@@ -170,6 +171,24 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     );
   }
 
+  const successorsOf = (nodeId: string): string[] =>
+    workflow.definition.edges.filter((edge) => edge.from === nodeId).map((edge) => edge.to);
+  const kindOf = new Map(workflow.definition.nodes.map((node) => [node.id, node.kind]));
+  // Concurrency limit per node: descendants of a PARALLEL node, up to (excluding) any AGGREGATE.
+  const branchLimits = new Map<string, number>();
+  for (const fork of workflow.definition.nodes.filter((node) => node.kind === 'PARALLEL')) {
+    const limit = spec.parallel[fork.id]?.maxConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY;
+    const queue = successorsOf(fork.id);
+    const seen = new Set<string>();
+    while (queue.length > 0) {
+      const id = queue.shift() as string;
+      if (seen.has(id) || kindOf.get(id) === 'AGGREGATE') continue;
+      seen.add(id);
+      branchLimits.set(id, Math.min(branchLimits.get(id) ?? limit, limit));
+      queue.push(...successorsOf(id));
+    }
+  }
+
   const circuitStore = options.circuitStore ?? new InMemoryCircuitStore();
   const nowMs = options.nowMs ?? Date.now;
   const breakers = new Map<string, ProviderCircuitBreaker>();
@@ -294,13 +313,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     states = propagateWorkflowStates(workflow, states);
   }
 
-  for (;;) {
-    const ready = workflow.definition.nodes
-      .filter((node) => states[node.id] === 'READY')
-      .sort((left, right) => left.id.localeCompare(right.id));
-    const node = ready[0];
-    if (!node) break;
-
+  const executeNode = async (node: WorkflowDefinitionNode): Promise<void> => {
     const nodeMeta = { node: { id: node.id, type: node.kind } };
     const upstream = predecessors(node.id).flatMap((id) =>
       outputs.has(id) ? [{ id, text: outputs.get(id) as string }] : [],
@@ -320,7 +333,50 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         nodeMeta,
       );
       states = propagateWorkflowStates(workflow, states);
-      continue;
+      return;
+    }
+
+    if (node.kind === 'PARALLEL' || node.kind === 'AGGREGATE') {
+      set(node.id, 'RUNNING');
+      await emitter.emit('node.started', { nodeId: node.id }, nodeMeta);
+      if (node.kind === 'PARALLEL') {
+        // Fork marker: passes upstream through unchanged; its branches may run concurrently.
+        outputs.set(node.id, upstream.map((entry) => entry.text).join('\n'));
+        details.set(node.id, `fan-out to ${successorsOf(node.id).length} branches`);
+      } else {
+        // Deterministic join: branch outputs are merged in id order, never by completion order.
+        const merged = [...upstream]
+          .sort((left, right) => left.id.localeCompare(right.id))
+          .map((entry) => `--- ${entry.id} ---\n${entry.text}`)
+          .join('\n\n');
+        const outputHash = sha256(merged);
+        let artifactPath: string | undefined;
+        if (options.artifactDir) {
+          const directory = path.join(options.artifactDir, runId);
+          await mkdir(directory, { recursive: true });
+          artifactPath = path.join(directory, `${node.id}.md`);
+          await writeFile(artifactPath, merged, { encoding: 'utf8', mode: 0o600 });
+        }
+        outputs.set(node.id, merged);
+        artifacts.set(node.id, {
+          hash: outputHash,
+          ...(artifactPath ? { path: artifactPath } : {}),
+        });
+        details.set(node.id, `joined ${upstream.length} branches`);
+        await emitter.emit(
+          'artifact.created',
+          { nodeId: node.id, outputHash, bytes: Buffer.byteLength(merged) },
+          { ...nodeMeta, artifactIds: [outputHash] },
+        );
+      }
+      set(node.id, 'PASSED');
+      await emitter.emit(
+        'node.completed',
+        { nodeId: node.id, branches: upstream.length },
+        { ...nodeMeta, execution: { status: 'PASSED' } },
+      );
+      states = propagateWorkflowStates(workflow, states);
+      return;
     }
 
     if (node.kind !== 'MODEL' && node.kind !== 'GATE') {
@@ -333,7 +389,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         { ...nodeMeta, execution: { status: 'BLOCKED' } },
       );
       states = propagateWorkflowStates(workflow, states);
-      continue;
+      return;
     }
 
     set(node.id, 'RUNNING');
@@ -528,7 +584,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
             { ...nodeMeta, execution: { status: 'FAILED', failureClass: 'policy' } },
           );
           states = propagateWorkflowStates(workflow, states);
-          continue;
+          return;
         }
       }
     }
@@ -539,7 +595,49 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       { ...nodeMeta, execution: { status: states[node.id] as string } },
     );
     states = propagateWorkflowStates(workflow, states);
+  };
+
+  // Scheduler. Nodes outside a PARALLEL scope run strictly one at a time (as before). Nodes inside a
+  // PARALLEL scope (its descendants up to an AGGREGATE) may run concurrently, bounded by the
+  // scope's maxConcurrency; a sequential node only starts when nothing else is running.
+  const running = new Set<Promise<void>>();
+  let sequentialRunning = false;
+  let branchRunning = 0;
+  let fatal: unknown;
+  const launch = (node: WorkflowDefinitionNode, branch: boolean): void => {
+    if (branch) branchRunning += 1;
+    else sequentialRunning = true;
+    const task: Promise<void> = executeNode(node)
+      .catch((error: unknown) => {
+        fatal ??= error;
+      })
+      .finally(() => {
+        running.delete(task);
+        if (branch) branchRunning -= 1;
+        else sequentialRunning = false;
+      });
+    running.add(task);
+  };
+  for (;;) {
+    if (fatal === undefined) {
+      const ready = workflow.definition.nodes
+        .filter((node) => states[node.id] === 'READY')
+        .sort((left, right) => left.id.localeCompare(right.id));
+      for (const node of ready) {
+        if (sequentialRunning) break;
+        const limit = branchLimits.get(node.id);
+        if (limit === undefined) {
+          if (running.size > 0) continue;
+          launch(node, false);
+          break;
+        }
+        if (branchRunning < limit) launch(node, true);
+      }
+    }
+    if (running.size === 0) break;
+    await Promise.race(running);
   }
+  if (fatal !== undefined) throw fatal;
 
   const values = Object.values(states);
   const status: RunStatus = values.includes('FAILED')

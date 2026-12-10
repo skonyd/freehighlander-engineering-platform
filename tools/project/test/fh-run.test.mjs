@@ -265,3 +265,26 @@ test('circuits command lists and resets persisted breaker state', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('fh run executes the shipped parallel fan-out/fan-in example offline', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-parallel-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const parsed = parseFhRunArgs([
+      path.join(repo, 'examples', 'workflows', 'parallel-review.yaml'),
+      '--task',
+      'Review the health endpoint',
+    ]);
+    const outcome = await executeFhRun({ parsed, root, env: {} });
+    assert.equal(outcome.result.status, 'COMPLETED');
+    assert.equal(outcome.result.nodes.length, 7);
+    assert.ok(outcome.result.nodes.every((node) => node.state === 'PASSED'));
+    assert.match(formatRunSummary(outcome), /joined 3 branches/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

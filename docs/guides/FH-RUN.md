@@ -52,7 +52,7 @@ edges:
   - { from: plan, to: ok }
 ```
 
-Desteklenen düğüm türleri: `MODEL`, `GATE`, `HUMAN`. Diğer türler (`PARALLEL`, `LOOP`, `DEBATE`, ...)
+Desteklenen düğüm türleri: `MODEL`, `GATE`, `HUMAN`, `PARALLEL`, `AGGREGATE`. Diğer türler (`LOOP`, `DEBATE`, ...)
 şimdilik **BLOCKED** olur ve nedeni raporlanır — sessizce geçilmez.
 
 ## Sağlayıcı bağlamaları ve fallback
@@ -80,6 +80,24 @@ modelden "daha iyi cevap" aranmaz. Egress politikası her aday için ayrı değe
 aday atlanır. API anahtarı: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (yoksa `FH_PROVIDER_API_KEY`).
 Provider/binding kimlikleri 3–128 karakter olmalıdır. Çevrimdışı demo:
 `examples/workflows/plan-review-fallback.yaml`.
+
+## Paralel dallar (PARALLEL / AGGREGATE)
+
+```yaml
+nodes:
+  - { id: fan-out, kind: PARALLEL, maxConcurrency: 2 }   # 1..16, varsayılan 4
+  - { id: join, kind: AGGREGATE }
+```
+
+- `PARALLEL` bir **çatallanma işaretçisidir**: üst çıktıları değiştirmeden geçirir ve en az 2 çıkış dalı ister.
+  Torunları (bir `AGGREGATE`'e kadar) eşzamanlı çalışabilir; aynı anda en fazla `maxConcurrency` dal koşar.
+- `AGGREGATE` en az 2 giriş ister ve dal çıktılarını **düğüm kimliğine göre sıralı** birleştirir — tamamlanma
+  sırasına göre değil; yani sonuç belirlenimcidir. Birleşik çıktı artifact olarak hash'lenir.
+- Bir dal başarısız olursa kardeş dallar yine tamamlanır, ama `AGGREGATE` ve sonrası **BLOCKED** olur
+  (kısmi sonuç sessizce birleştirilmez).
+- Paralel kapsamın dışındaki düğümler her zaman tek tek çalışır ve dallarla çakışmaz.
+- Dallar aynı sağlayıcı devre kesicisini ve egress politikasını paylaşır; HUMAN düğümü bir dalda da durdurur.
+- Demo: `examples/workflows/parallel-review.yaml`.
 
 ## Devre kesici (circuit breaker) ve bekleme süresi
 
@@ -134,7 +152,7 @@ Demo: `examples/workflows/plan-human-gate.yaml`.
 
 ## Bilinen sınırlar (sonraki adımlar)
 
-- Düğümler sıralı çalışır; `PARALLEL`/`LOOP`/`DEBATE` yok.
+- `LOOP` ve `DEBATE` düğümleri yok; paralellik yalnızca `PARALLEL` kapsamında ve tek süreç içindedir.
 - `quota-aware-failover` (kalıcı fallback durumu / `ASK_BEFORE_RETURN` politikaları) henüz bağlı değil; geri dönüş devre kesicinin yarı-açık denemesiyle otomatiktir.
 - `resume` yalnızca HUMAN kararı sonrası devamı kapsar; çökme sonrası düğüm-içi kurtarma (replay) yok.
 - Lineage/replay entegrasyonu yok; artifact hash'leri telemetride tutulur.

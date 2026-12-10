@@ -1,0 +1,33 @@
+# Fan-out / fan-in: three independent reviewers run concurrently (max 2 at a time),
+# their outputs are merged deterministically (by node id) and summarized.
+#   npm run fh -- run examples/workflows/parallel-review.yaml --task "Review the /health endpoint change"
+id: parallel-review
+version: 1.0.0
+classification: INTERNAL
+
+roles:
+  planner:
+    { model: local-planner, instructions: Describe the change to be reviewed in two sentences. }
+  security: { model: local-reviewer, instructions: Review the change for security risks. }
+  performance: { model: local-reviewer, instructions: Review the change for performance risks. }
+  style: { model: local-reviewer, instructions: Review the change for style and readability. }
+  summarizer: { model: local-planner, instructions: Summarize the three reviews into one verdict. }
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: fan-out, kind: PARALLEL, maxConcurrency: 2 }
+  - { id: review-security, kind: MODEL, role: security }
+  - { id: review-performance, kind: MODEL, role: performance }
+  - { id: review-style, kind: MODEL, role: style }
+  - { id: join, kind: AGGREGATE }
+  - { id: summary, kind: MODEL, role: summarizer }
+
+edges:
+  - { from: plan, to: fan-out }
+  - { from: fan-out, to: review-security }
+  - { from: fan-out, to: review-performance }
+  - { from: fan-out, to: review-style }
+  - { from: review-security, to: join }
+  - { from: review-performance, to: join }
+  - { from: review-style, to: join }
+  - { from: join, to: summary }
