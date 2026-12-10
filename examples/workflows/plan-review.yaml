@@ -1,0 +1,22 @@
+# Minimal end-to-end workflow: planner (MODEL) -> deterministic check (GATE) -> reviewer (MODEL).
+# Run offline:  npm run fh -- run examples/workflows/plan-review.yaml --task "Add a /health endpoint"
+id: plan-review
+version: 1.0.0
+classification: INTERNAL # PUBLIC | INTERNAL | CONFIDENTIAL | SECRET (checked against .freehighlander/data-policy.yaml)
+
+roles:
+  planner:
+    model: local-planner
+    instructions: Write a short, numbered implementation plan for the task.
+  reviewer:
+    model: local-reviewer
+    instructions: Review the plan above. Reply with concrete risks or "no blocking issues".
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: plan-not-empty, kind: GATE, gate: { type: nonEmpty } }
+  - { id: review, kind: MODEL, role: reviewer }
+
+edges:
+  - { from: plan, to: plan-not-empty }
+  - { from: plan-not-empty, to: review }

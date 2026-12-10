@@ -854,8 +854,8 @@ try {
   if (coverageBaseline.nodeVersion !== '24.21.0') {
     failures.push('coverage baseline must remain bound to Node 24.21.0');
   }
-  if (Object.keys(coverageBaseline.workspaces ?? {}).length !== 20) {
-    failures.push('coverage baseline must inventory all 20 workspaces');
+  if (Object.keys(coverageBaseline.workspaces ?? {}).length !== 21) {
+    failures.push('coverage baseline must inventory all 21 workspaces');
   }
   if ((coverageBaseline.explicitlyUntested ?? []).length !== 0) {
     failures.push('coverage baseline must not contain explicitly untested workspaces');

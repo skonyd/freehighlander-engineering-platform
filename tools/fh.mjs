@@ -2,6 +2,21 @@
 
 import { parseFhResumeArgs, runFhResume } from './project/lib/fh-resume-command.mjs';
 
+if (process.argv[2] === 'run') {
+  try {
+    const { executeFhRun, formatRunSummary, parseFhRunArgs, runExitCode } =
+      await import('./project/lib/fh-run.mjs');
+    const { findRepoRoot } = await import('./project/lib/state.mjs');
+    const parsed = parseFhRunArgs(process.argv.slice(3));
+    const outcome = await executeFhRun({ parsed, root: await findRepoRoot() });
+    console.log(parsed.json ? JSON.stringify(outcome.result, null, 2) : formatRunSummary(outcome));
+    process.exit(runExitCode(outcome.result.status));
+  } catch (error) {
+    console.error(`FreeHighlander fh run FAIL: ${error instanceof Error ? error.message : error}`);
+    process.exit(1);
+  }
+}
+
 try {
   const parsed = parseFhResumeArgs(process.argv.slice(2));
   const result = runFhResume({ parsed });

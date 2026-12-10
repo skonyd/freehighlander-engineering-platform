@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+import {
+  executeFhRun,
+  formatRunSummary,
+  isLocalEndpoint,
+  loadWorkflowFile,
+  parseFhRunArgs,
+  runExitCode,
+} from '../lib/fh-run.mjs';
+
+const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
+
+test('argument parsing validates required inputs', () => {
+  const parsed = parseFhRunArgs(['wf.yaml', '--task', 'x', '--json', '--allow-remote-egress']);
+  assert.equal(parsed.file, 'wf.yaml');
+  assert.equal(parsed.provider, 'mock');
+  assert.equal(parsed.json, true);
+  assert.equal(parsed.allowRemoteEgress, true);
+  assert.throws(() => parseFhRunArgs(['--task', 'x']), /workflow file is required/);
+  assert.throws(() => parseFhRunArgs(['wf.yaml']), /--task is required/);
+  assert.throws(() => parseFhRunArgs(['wf.yaml', '--task']), /requires a value/);
+  assert.throws(() => parseFhRunArgs(['wf.yaml', '--task', 'x', '--bogus']), /unknown option/);
+  assert.throws(() => parseFhRunArgs(['wf.yaml', '--task', 'x', '--provider', 'z']), /mock or/);
+  assert.throws(
+    () => parseFhRunArgs(['wf.yaml', '--task', 'x', '--provider', 'openai-compatible']),
+    /--base-url/,
+  );
+  const remote = parseFhRunArgs([
+    'w',
+    '--task',
+    't',
+    '--provider',
+    'openai-compatible',
+    '--base-url',
+    'http://h/v1',
+  ]);
+  assert.equal(remote.baseUrl, 'http://h/v1');
+});
+
+test('local endpoint detection', () => {
+  assert.equal(isLocalEndpoint('http://127.0.0.1:1234/v1'), true);
+  assert.equal(isLocalEndpoint('http://localhost:11434/v1'), true);
+  assert.equal(isLocalEndpoint('http://[::1]:1/v1'), true);
+  assert.equal(isLocalEndpoint('https://api.example.com/v1'), false);
+});
+
+test('fh run executes the shipped example offline and indexes the run in SQLite', async () => {
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const parsed = parseFhRunArgs([
+      path.join(repo, 'examples', 'workflows', 'plan-review.yaml'),
+      '--task',
+      'Add a health endpoint',
+    ]);
+    const outcome = await executeFhRun({ parsed, root, env: {} });
+    assert.equal(outcome.result.status, 'COMPLETED');
+    assert.equal(runExitCode('COMPLETED'), 0);
+    assert.equal(runExitCode('FAILED'), 1);
+    assert.equal(runExitCode('HUMAN_REQUIRED'), 2);
+    assert.match(formatRunSummary(outcome), /status=COMPLETED/);
+    const events = (await readFile(outcome.eventsFile, 'utf8')).trim().split('\n');
+    assert.ok(events.length >= 10);
+
+    const { DatabaseSync } = await import('node:sqlite');
+    const db = new DatabaseSync(outcome.databasePath);
+    const row = db.prepare('SELECT status, model_call_count AS calls FROM runs').get();
+    db.close();
+    assert.deepEqual({ ...row }, { status: 'COMPLETED', calls: 2 });
+
+    const workflow = await loadWorkflowFile(parsed.file);
+    assert.equal(workflow.workflow.definition.id, 'plan-review');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

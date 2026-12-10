@@ -26,7 +26,7 @@ Home shows a compact deterministic view of:
 
 Rendering/refreshing Home must never invoke an LLM or consume model quota.
 
-Detailed plan: [FH-04B Zero-Token Core Home](../planning/FH-04B-ZERO-TOKEN-CORE-HOME.md).
+Detailed plan: [FH-04B Zero-Token Core Home](../archive/planning/FH-04B-ZERO-TOKEN-CORE-HOME.md).
 
 ## V3 management
 Dashboard, Projects, Runs, Workflows, Roles, Models, Providers, Policies, Artifacts, Metrics, Benchmarks, Settings.

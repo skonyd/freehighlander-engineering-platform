@@ -37,7 +37,7 @@ critical capabilities = DEFAULT DENY / NONE SELECTED
 
 ## Core Home extension
 
-Detailed implementation plan: [FH-04B-ZERO-TOKEN-CORE-HOME.md](FH-04B-ZERO-TOKEN-CORE-HOME.md).
+Detailed implementation plan: [FH-04B-ZERO-TOKEN-CORE-HOME.md](../archive/planning/FH-04B-ZERO-TOKEN-CORE-HOME.md).
 
 FH-04B turns the existing telemetry-first FH-04 surface into the default Core Home without introducing any model call on render/refresh. Slices .1–.9 are complete.
 
@@ -83,7 +83,7 @@ Each module has an authority-neutral **A** preparation lane and authority-bearin
 - **FH-30A..FH-37A** — complete
 - **FH-30B..FH-37B** — implementation complete / operational; no automatic activation; normal capability/policy gates apply
 
-Canonical split and authority boundaries: [FH-30-37-PRECUTOVER.md](FH-30-37-PRECUTOVER.md).
+Canonical split and authority boundaries: [FH-30-37-PRECUTOVER.md](../archive/planning/FH-30-37-PRECUTOVER.md).
 
 ## FH-01 status
 

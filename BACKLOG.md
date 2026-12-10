@@ -3,6 +3,7 @@
 Backlog, [PR Roadmap](docs/planning/PR-ROADMAP.md) ile birlikte okunmalıdır.
 
 ## Foundation
+
 - [x] FH-00 Planning foundation ve doküman sözleşmesi
 - [x] FH-01A Platform bootstrap — issue #15 / PR #17
 - [x] FH-01B umbrella — issue #16
@@ -14,12 +15,14 @@ Backlog, [PR Roadmap](docs/planning/PR-ROADMAP.md) ile birlikte okunmalıdır.
 - [x] FH-04B Zero-Token Core Home Dashboard — .1–.9 complete; optional deterministic GitHub CI/PR enrichment included; detailed plan in `docs/planning/FH-04B-ZERO-TOKEN-CORE-HOME.md`
 
 ## Qwen / model economics
+
 - [x] FH-05 Qwen specialist shadow roles — issue #29 / PR #30
 - [x] FH-06 Benchmark reconciliation + role promotion reports — issue #31 / PR #32
 - [x] FH-07 Token/context optimization — issue #11 / PR #33
 - [x] FH-08 Provider health / quota / circuit-breaker telemetry — issue #36 / PR #37
 
 ## V3 control plane
+
 - [x] FH-10 V3 architecture contract freeze — issue #38 / PR #39
 - [x] FH-11 Provider adapter implementations + binding registry — issue #40 / PR #42
 - [x] FH-12 Role registry + role packages — issue #43 / PR #44
@@ -35,6 +38,7 @@ Backlog, [PR Roadmap](docs/planning/PR-ROADMAP.md) ile birlikte okunmalıdır.
 - [x] B-lane execution completion — issue #436 / PRs #437–#447; FH-30B..FH-37B operational executors/evidence flows, E2E, GUI status and final reconciliation complete; capabilities remain default DENY
 
 ## Modules — pre-cutover preparation lane
+
 - [x] FH-30A Planning — issue #69 / PR #70
 - [x] FH-31A Development — issue #72 / PR #73
 - [x] FH-32A Testing — issue #75 / PR #76
@@ -47,6 +51,7 @@ Backlog, [PR Roadmap](docs/planning/PR-ROADMAP.md) ile birlikte okunmalıdır.
 Activation lane **FH-30B..FH-37B** is implemented and operational through issue #436 / PRs #437–#447; runtime authority is still not auto-activated and every mutation remains operator-selection/policy gated.
 
 ## Pre-cutover hardening — independent of Creator Marketplace #207
+
 - [x] Executable data-policy/redaction/provider-egress enforcement — issue #89 / PR #90
 - [x] Executable sandbox permission evaluator — issue #91 / PR #92
 - [x] Retention/privacy lifecycle — issue #93 / PR #94
@@ -60,6 +65,7 @@ Activation lane **FH-30B..FH-37B** is implemented and operational through issue 
 Umbrella: #88.
 
 ## Post-umbrella repository maintenance — independent of Creator Marketplace #207
+
 - [x] Reproducible CI / npm lockfile / immutable Action SHA pinning — issue #109 / PR #110
 - [x] Checkout credential isolation + bounded dependency-update hygiene — issue #111 / PR #112
 - [x] Deterministic tracked-secret leakage gate — issue #114 / PR #117
@@ -78,6 +84,7 @@ Umbrella: #88.
 - [x] Provider-egress policy/redaction/telemetry preparation — issue #142 / PR #143
 
 ## Optional FH-KUIKA productization module — pre-cutover complete through FH-KUIKA-09
+
 - [x] FH-KUIKA-01 Studio shell + Explainable Operations Console — P0 — .1–.5 complete
 - [x] FH-KUIKA-02 ASK / PLAN / EXECUTE / REVIEW Workbench — P0 — .1–.5 complete; EXECUTE delegates through Core authority gates and remains default DENY
 - [x] FH-KUIKA-03 Engineering Blueprint Catalog — P0 — .1–.6 complete pre-cutover
@@ -98,3 +105,12 @@ Detailed decomposition and authority boundary: [FH-KUIKA module roadmap](apps/ku
 Creator Marketplace #207 is satisfied and FH-20 is applied. There is no remaining global FH-20 blocker; high-impact actions remain fail-closed behind explicit operator capability selection and normal SYSTEM_POLICY/human/currentness gates.
 
 This does **not** invalidate or roll back the completed authority-neutral A-lane/hardening work.
+
+## Runnable core slice and repository simplification (2026-12)
+
+- [x] FH-KUIKA separated from the core into the optional `apps/kuika` workspace — PR #475
+- [x] `fh run` vertical slice: workflow → egress policy → provider → gate → artifact → telemetry → SQLite (`packages/runner`, `docs/guides/FH-RUN.md`)
+- [x] zod 4.6.7 (GHSA-mrhx-c7xc-m3w5), completed planning docs archived to `docs/archive/`, README quick start
+- [ ] `fh run` next: role/binding registry + fallback integration, PARALLEL/LOOP/DEBATE nodes, human decision + resume, lineage/replay
+- [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
+- [ ] Consolidate near-duplicate packaging gates into one `check:packaging`

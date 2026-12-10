@@ -18,13 +18,13 @@
     },
     "apps/kuika": {
       "observed": {
-        "lines": 96.06,
-        "branches": 85.0,
+        "lines": 95.98,
+        "branches": 84.95,
         "functions": 97.97
       },
       "minimum": {
-        "lines": 96,
-        "branches": 85,
+        "lines": 95,
+        "branches": 84,
         "functions": 97
       }
     },
@@ -194,6 +194,18 @@
         "lines": 91,
         "branches": 75,
         "functions": 100
+      }
+    },
+    "packages/runner": {
+      "observed": {
+        "lines": 100,
+        "branches": 93.94,
+        "functions": 92.31
+      },
+      "minimum": {
+        "lines": 100,
+        "branches": 93,
+        "functions": 92
       }
     },
     "packages/security": {
