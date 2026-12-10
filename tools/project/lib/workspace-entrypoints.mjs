@@ -38,6 +38,19 @@ export async function analyzeWorkspaceEntrypoints(workspaces) {
   };
 }
 
+export function countFailingWorkspaces(errors) {
+  const names = new Set();
+
+  for (const error of errors) {
+    if (typeof error !== 'string') continue;
+
+    const match = /^workspace (\S+) must /.exec(error) ?? /^([^\s:]+): /.exec(error);
+    if (match) names.add(match[1]);
+  }
+
+  return names.size;
+}
+
 export function collectEntrypoints(manifest) {
   const runtime = new Set();
   const types = new Set();
