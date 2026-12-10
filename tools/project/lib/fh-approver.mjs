@@ -4,6 +4,7 @@ import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+import { agentKey, parseTtl, startAgent, stopAgent } from './fh-agent.mjs';
 import {
   createApproverKey,
   createRevocation,
@@ -20,6 +21,8 @@ import {
 export const APPROVER_USAGE = `usage: fh approver init --id <name> [--sponsor <existing approver id>]
        fh approver revoke --id <name> --by <approver id>
        fh approver list
+       fh approver unlock --id <name> [--ttl 2h]   (type the passphrase once; key kept in memory for the TTL)
+       fh approver lock --id <name>
 
 Approvers sign human decisions. The private key is encrypted with a passphrase you type
 (never passed as an argument or environment variable) and stored outside the repository.
@@ -42,11 +45,16 @@ export function parseApproverArgs(argv) {
     if (rest.length > 0) throw new Error(`unexpected arguments\n${APPROVER_USAGE}`);
     return { command };
   }
-  if (command !== 'init' && command !== 'revoke') {
+  if (!['init', 'revoke', 'unlock', 'lock'].includes(command)) {
     throw new Error(`unknown approver command\n${APPROVER_USAGE}`);
   }
   const parsed = { command };
-  const allowed = command === 'init' ? ['--id', '--sponsor'] : ['--id', '--by'];
+  const allowed = {
+    init: ['--id', '--sponsor'],
+    revoke: ['--id', '--by'],
+    unlock: ['--id', '--ttl'],
+    lock: ['--id'],
+  }[command];
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
     if (!allowed.includes(arg)) throw new Error(`unknown option ${arg}\n${APPROVER_USAGE}`);
@@ -56,6 +64,7 @@ export function parseApproverArgs(argv) {
   }
   if (!parsed.id) throw new Error(`--id is required\n${APPROVER_USAGE}`);
   requireApproverId(parsed.id);
+  if (command === 'unlock') parseTtl(parsed.ttl);
   if (command === 'revoke') {
     if (!parsed.by) throw new Error(`--by <approver id> is required\n${APPROVER_USAGE}`);
     requireApproverId(parsed.by);
@@ -128,7 +137,9 @@ async function writePrivate(file, content, { exclusive = false } = {}) {
   await rename(temporary, file);
 }
 
-async function loadKey(home, id, readPassphrase, label) {
+async function loadKey(home, id, readPassphrase, label, env = process.env) {
+  const cached = await agentKey(id, env);
+  if (cached) return cached;
   let keyFile;
   try {
     keyFile = validateApproverKeyFile(JSON.parse(await readFile(keyPath(home, id), 'utf8')));
@@ -311,6 +322,30 @@ export function formatApproverList({ approvers, errors }) {
   for (const error of errors) lines.push(`error: ${error}`);
   return lines.join('\n');
 }
+
+/** Prompts for the passphrase once and parks the unlocked key in a short-lived agent. */
+export async function executeApproverUnlock({
+  parsed,
+  env = process.env,
+  readPassphrase = promptPassphrase,
+}) {
+  const home = approverHome(env);
+  const privateKey = await loadKey(home, parsed.id, readPassphrase, 'Passphrase for approver', {
+    ...env,
+    FH_NO_AGENT: '1',
+  });
+  const ttlMs = parseTtl(parsed.ttl);
+  return { id: parsed.id, ...(await startAgent({ id: parsed.id, privateKey, ttlMs, env })) };
+}
+
+export async function executeApproverLock({ parsed, env = process.env }) {
+  return { id: parsed.id, stopped: await stopAgent(parsed.id, env) };
+}
+
+export const formatApproverUnlock = (r) =>
+  `approver ${r.id} unlocked until ${r.expiresAt} — signing needs no passphrase until then (lock: fh approver lock --id ${r.id})`;
+export const formatApproverLock = (r) =>
+  r.stopped ? `approver ${r.id} locked` : `approver ${r.id} was not unlocked`;
 
 export { loadKey, trustedDecisionVerifier };
 
