@@ -10,7 +10,10 @@ commands:
   #   typecheck: { executable: npm, args: [run, typecheck] }
   check: { executable: git, args: [status, --short] }
   # Pilot 1.8: the isolated worktree has no node_modules, so install first, then run the packaging tests.
-  install: { executable: npm, args: [ci, --ignore-scripts, --no-audit, --no-fund] }
+  # npm is npm.cmd on Windows and commands run without a shell, so call npm-cli.js through node.
+  install:
+    executable: node
+    args: ['C:/Program Files/nodejs/node_modules/npm/bin/npm-cli.js', ci, --ignore-scripts, --no-audit, --no-fund]
   test:
     executable: node
     args:
