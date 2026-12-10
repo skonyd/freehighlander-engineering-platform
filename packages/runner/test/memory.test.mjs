@@ -333,7 +333,7 @@ test('memory requests are validated at load time', () => {
   gate.nodes = [
     { id: 'g', kind: 'GATE', gate: { type: 'nonEmpty' }, memory: { tags: ['ok-tag'] } },
   ];
-  assert.throws(() => parseRunnableWorkflow(gate), /only valid on MODEL and DEBATE nodes/);
+  assert.throws(() => parseRunnableWorkflow(gate), /only valid on MODEL, DEBATE and LOOP nodes/);
   assert.deepEqual(parseRunnableWorkflow(workflow({ tags: ['ok-tag'] })).memories.a, {
     tags: ['ok-tag'],
     maxBytes: 8000,

@@ -1,0 +1,45 @@
+# Bounded produce -> verify -> review -> revise loop. A cheap/local model proposes a change set, the
+# operator-registered command checks it in an isolated worktree, an independent strong model reviews it, and
+# failures (test output, reviewer reasons) go back to the producer as untrusted feedback, at most 3 times.
+#
+#   npm run fh -- run examples/workflows/refine-loop.yaml --task "Add a health note" [--repo <path>]
+#
+# Offline demo with mocks; the registered command `check` is the harmless default in .freehighlander/commands.yaml.
+id: refine-loop
+version: 1.0.0
+classification: INTERNAL
+riskTier: HIGH
+
+providers:
+  cheap:
+    type: mock
+    mockJson:
+      summary: Add a health marker file
+      files:
+        - { path: docs/health.txt, content: "ok\n" }
+  strong: { type: mock, mockVerdict: PASS }
+
+bindings:
+  coder-cheap: { provider: cheap, model: cheap-model }
+  reviewer-strong: { provider: strong, model: strong-model }
+
+roles:
+  coder:
+    bindings: [coder-cheap]
+    instructions: Implement the task. Reply with the COMPLETE new content of every file you change.
+    output: { type: changes, repairAttempts: 1 }
+  reviewer:
+    bindings: [reviewer-strong]
+    instructions: Review the attempt strictly. PASS only if it is correct, minimal and verified.
+    output: { type: verdict }
+
+nodes:
+  - id: build
+    kind: LOOP
+    loop: { producer: coder, reviewer: reviewer, verify: check, maxIterations: 3 }
+  - { id: apply, kind: COMMAND, command: { action: apply-changes, from: build } }
+  - { id: diff, kind: COMMAND, command: { action: diff } }
+
+edges:
+  - { from: build, to: apply }
+  - { from: apply, to: diff }

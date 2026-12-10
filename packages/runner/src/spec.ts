@@ -48,6 +48,18 @@ export interface MemorySpec {
   readonly maxBytes: number;
 }
 
+export interface LoopSpec {
+  /** Role that produces (and, on feedback, revises) the output. */
+  readonly producer: string;
+  /** Optional independent role with `output: verdict` that reviews each attempt. */
+  readonly reviewer?: string;
+  /** Optional operator-registered command run in the workspace after applying the attempt (needs `changes`). */
+  readonly verify?: string;
+  readonly maxIterations: number;
+}
+
+export const MAX_LOOP_ITERATIONS = 5;
+
 export type DebateStrategy = 'unanimous' | 'majority';
 
 export interface DebateSpec {
@@ -111,6 +123,7 @@ export interface RunnableWorkflowSpec {
   readonly commands: Readonly<Record<string, CommandAction>>;
   readonly debates: Readonly<Record<string, DebateSpec>>;
   readonly memories: Readonly<Record<string, MemorySpec>>;
+  readonly loops: Readonly<Record<string, LoopSpec>>;
   readonly independence: IndependenceSpec;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
   readonly bindings: Readonly<Record<string, BindingSpec>>;
@@ -141,6 +154,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
   const parallel: Record<string, ParallelSpec> = {};
   const commands: Record<string, CommandAction> = {};
   const debateNodes: Record<string, unknown> = {};
+  const loopNodes: Record<string, { raw: unknown; maxIterations: number }> = {};
   const memories: Record<string, MemorySpec> = {};
   const nodes = nodesRaw.map((entry, index) => {
     const node = asRecord(entry, `nodes[${index}]`);
@@ -149,9 +163,24 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     if (node.gate !== undefined) gates[id] = parseGate(node.gate, id);
     if (kind === 'COMMAND') commands[id] = parseCommand(node.command, id);
     if (kind === 'DEBATE') debateNodes[id] = node.debate;
+    let loopIterations: number | undefined;
+    if (kind === 'LOOP') {
+      const raw = asRecord(node.loop, `nodes[${id}].loop`);
+      loopIterations = Number(raw.maxIterations ?? 3);
+      if (
+        !Number.isInteger(loopIterations) ||
+        loopIterations < 1 ||
+        loopIterations > MAX_LOOP_ITERATIONS
+      ) {
+        throw new Error(
+          `nodes[${id}].loop.maxIterations must be an integer between 1 and ${MAX_LOOP_ITERATIONS}`,
+        );
+      }
+      loopNodes[id] = { raw, maxIterations: loopIterations };
+    }
     if (node.memory !== undefined) {
-      if (kind !== 'MODEL' && kind !== 'DEBATE') {
-        throw new Error(`nodes[${id}].memory is only valid on MODEL and DEBATE nodes`);
+      if (kind !== 'MODEL' && kind !== 'DEBATE' && kind !== 'LOOP') {
+        throw new Error(`nodes[${id}].memory is only valid on MODEL, DEBATE and LOOP nodes`);
       }
       memories[id] = parseMemorySpec(node.memory, id);
     }
@@ -172,6 +201,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
       id,
       kind,
       ...(node.role === undefined ? {} : { role: asString(node.role, `nodes[${id}].role`) }),
+      ...(loopIterations === undefined ? {} : { maxIterations: loopIterations }),
     };
   });
 
@@ -289,6 +319,11 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     }
   }
 
+  const loops: Record<string, LoopSpec> = {};
+  for (const [id, { raw, maxIterations }] of Object.entries(loopNodes)) {
+    loops[id] = parseLoop(raw, id, maxIterations, roles);
+  }
+
   const scopeOf = new Set<string>();
   for (const fork of nodes.filter((node) => node.kind === 'PARALLEL')) {
     const queue = edges.filter((edge) => edge.from === fork.id).map((edge) => edge.to);
@@ -297,6 +332,13 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
       if (scopeOf.has(id) || nodes.find((node) => node.id === id)?.kind === 'AGGREGATE') continue;
       scopeOf.add(id);
       queue.push(...edges.filter((edge) => edge.from === id).map((edge) => edge.to));
+    }
+  }
+  for (const [id, loop] of Object.entries(loops)) {
+    if (loop.verify && scopeOf.has(id)) {
+      throw new Error(
+        `LOOP node ${id} runs workspace commands and must not be inside a PARALLEL scope`,
+      );
     }
   }
   for (const [id, command] of Object.entries(commands)) {
@@ -328,10 +370,14 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
       if (!source || !edges.some((edge) => edge.from === command.from && edge.to === id)) {
         throw new Error(`COMMAND node ${id} apply-changes.from must be a direct predecessor`);
       }
-      const sourceRole = source.role ? roles[source.role] : undefined;
-      if (source.kind !== 'MODEL' || sourceRole?.output?.type !== 'changes') {
+      const sourceRoleName = source.kind === 'LOOP' ? loops[source.id]?.producer : source.role;
+      const sourceRole = sourceRoleName ? roles[sourceRoleName] : undefined;
+      if (
+        (source.kind !== 'MODEL' && source.kind !== 'LOOP') ||
+        sourceRole?.output?.type !== 'changes'
+      ) {
         throw new Error(
-          `COMMAND node ${id} apply-changes.from must be a MODEL node whose role outputs "changes"`,
+          `COMMAND node ${id} apply-changes.from must be a MODEL or LOOP node whose role outputs "changes"`,
         );
       }
     }
@@ -341,7 +387,10 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
   for (const [id, raw] of Object.entries(debateNodes)) debates[id] = parseDebate(raw, id, roles);
 
   const independence = parseIndependence(doc.independence);
-  if (independence.enforce) checkDebateIndependence(debates, roles, bindings);
+  if (independence.enforce) {
+    checkDebateIndependence(debates, roles, bindings);
+    checkLoopIndependence(loops, roles, bindings);
+  }
   if (independence.enforce) checkReviewerIndependence(nodes, edges, roles, bindings);
 
   const classification = String(doc.classification ?? 'INTERNAL');
@@ -383,6 +432,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     commands,
     debates,
     memories,
+    loops,
     independence,
     providers,
     bindings,
@@ -506,6 +556,74 @@ function parseMemorySpec(raw: unknown, nodeId: string): MemorySpec {
     );
   }
   return { tags, maxBytes };
+}
+
+function parseLoop(
+  raw: unknown,
+  nodeId: string,
+  maxIterations: number,
+  roles: Readonly<Record<string, RoleSpec>>,
+): LoopSpec {
+  const loop = asRecord(raw, `nodes[${nodeId}].loop`);
+  const label = `nodes[${nodeId}].loop`;
+  for (const key of Object.keys(loop)) {
+    if (!['producer', 'reviewer', 'verify', 'maxIterations'].includes(key)) {
+      throw new Error(`${label} has unknown key "${key}"`);
+    }
+  }
+  const producer = asString(loop.producer, `${label}.producer`);
+  const reviewer =
+    loop.reviewer === undefined ? undefined : asString(loop.reviewer, `${label}.reviewer`);
+  const verify = loop.verify === undefined ? undefined : asString(loop.verify, `${label}.verify`);
+  for (const name of [producer, ...(reviewer ? [reviewer] : [])]) {
+    if (!roles[name]) throw new Error(`${label} references unknown role ${name}`);
+  }
+  if (reviewer && reviewer === producer) {
+    throw new Error(`${label}.reviewer must be a different role than the producer`);
+  }
+  if (!reviewer && !verify) {
+    throw new Error(`${label} needs a reviewer and/or a verify command (an exit condition)`);
+  }
+  if (roles[producer]?.output?.type === 'verdict') {
+    throw new Error(`${label}.producer must not output a verdict`);
+  }
+  if (reviewer && roles[reviewer]?.output?.type !== 'verdict') {
+    throw new Error(`${label}.reviewer role ${reviewer} must declare output: { type: verdict }`);
+  }
+  if (verify) {
+    if (!COMMAND_ID.test(verify))
+      throw new Error(`${label}.verify must be a registered command id`);
+    if (roles[producer]?.output?.type !== 'changes') {
+      throw new Error(`${label}.verify needs a producer role with output: { type: changes }`);
+    }
+  }
+  return {
+    producer,
+    ...(reviewer ? { reviewer } : {}),
+    ...(verify ? { verify } : {}),
+    maxIterations,
+  };
+}
+
+/** A loop's reviewer must be independent of the producer it reviews (fallbacks included). */
+function checkLoopIndependence(
+  loops: Readonly<Record<string, LoopSpec>>,
+  roles: Readonly<Record<string, RoleSpec>>,
+  bindings: Readonly<Record<string, BindingSpec>>,
+): void {
+  for (const [nodeId, loop] of Object.entries(loops)) {
+    if (!loop.reviewer) continue;
+    const producerGroups = new Set(groupsOf(roles[loop.producer] as RoleSpec, bindings));
+    const shared = groupsOf(roles[loop.reviewer] as RoleSpec, bindings).find((group) =>
+      producerGroups.has(group),
+    );
+    if (shared !== undefined) {
+      throw new Error(
+        `LOOP node ${nodeId}: reviewer ${loop.reviewer} is not independent from producer ${loop.producer} ` +
+          `(shared group "${shared}"); use a different model/provider or waive with independence.reason`,
+      );
+    }
+  }
 }
 
 const OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;

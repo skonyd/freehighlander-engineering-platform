@@ -50,6 +50,8 @@ export interface WorkspacePort {
   /** Runs an operator-registered command (no shell, fixed args, allowlisted environment). */
   runCommand(commandId: string, timeoutMs: number): Promise<CommandResult>;
   diff(): Promise<WorkspaceDiff>;
+  /** Restores tracked files and removes untracked (non-ignored) ones so retries start from a clean tree. */
+  reset?(): Promise<void>;
   /**
    * Commits the workspace change on a new local branch. Must be gated by the operator's GIT_WRITE
    * capability; never pushes. Optional: ports without a gate simply do not offer it.

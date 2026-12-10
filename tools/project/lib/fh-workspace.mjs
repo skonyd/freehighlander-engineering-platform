@@ -388,6 +388,13 @@ export async function createLocalWorkspacePort({ root, repoPath, registry, env =
       };
     },
 
+    /** Restores tracked files and removes untracked (non-ignored) ones; ignored dirs such as node_modules stay. */
+    async reset() {
+      const { workspacePath } = requireHandle();
+      await git(workspacePath, ['reset', '--hard', 'HEAD']);
+      await git(workspacePath, ['clean', '-fd']);
+    },
+
     async diff() {
       const current = requireHandle();
       const cwd = current.workspacePath;

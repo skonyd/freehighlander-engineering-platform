@@ -120,6 +120,31 @@ yazan tüm atalar (planlayıcı gibi dolaylı düğümler dahil değildir — g�
   `independence: { enforce: false, reason: "pilot: tek yerel model" }` — `run.started` olayında
   `independence: WAIVED` ve gerekçe görünür. Son onay yine imzalı insan kararıdır.
 
+## Sınırlı iyileştirme döngüsü (`LOOP`)
+
+```yaml
+nodes:
+  - id: build
+    kind: LOOP
+    loop: { producer: coder, reviewer: reviewer, verify: test, maxIterations: 3 }   # 1-5
+```
+
+Üret → doğrula → incele → geri bildirimle düzelt:
+
+1. `producer` rolü çıktıyı üretir (örn. ucuz/yerel model, `output: changes`).
+2. `verify` varsa değişiklik **izole worktree'ye** uygulanır (her tur öncesi `git reset --hard` + `git clean -fd`; `node_modules`
+   gibi ignore edilenler korunur) ve operatörün **kayıtlı** komutu çalışır; geçersiz değişiklik kümesi ya da başarısız/zaman aşımına
+   uğrayan komut doğrulamayı geçmez.
+3. `reviewer` varsa (bağımsız, `output: verdict`) yalnızca doğrulamayı geçen denemeyi inceler.
+4. Her ikisi de geçerse düğüm **geçer** (çıktı = son deneme; sonraki `apply-changes` düğümü `from: <loop>` ile kullanabilir).
+   Geçmezse test çıktısı / inceleyici gerekçeleri bir sonraki denemeye **güvenilmeyen veri** olarak (`<feedback …>`) verilir.
+   Inceleyici `NEEDS_HUMAN` derse insana yükseltilir. `maxIterations` dolunca düğüm **başarısız** olur (anlamsal sonuç; fallback yok).
+- Çıkış koşulu şarttır: `reviewer` ve/veya `verify`. `verify` için üretici rolün `output: changes` olması gerekir;
+  `verify` kullanan döngü `PARALLEL` kapsamında olamaz. Üretici ve inceleyici bağımsız olmalıdır (muafiyet gerekçeli).
+- Her model çağrısı ortak yoldan (bütçe, egress, devre kesici, onarım, telemetri) geçer; her tur `checkpoint.created`
+  (`kind: loop-iteration`) olayı yazar. `memory` bu düğümde de kullanılabilir.
+- Demo: `examples/workflows/refine-loop.yaml`.
+
 ## Ortak proje belleği (`memory`)
 
 Ajanların (ve sonraki run'ların) ortak kullandığı kalıcı bilgi: kurallar, mimari kararlar, güvenlik notları.
@@ -364,7 +389,7 @@ Demo: `examples/workflows/plan-human-gate.yaml`.
 
 ## Bilinen sınırlar (sonraki adımlar)
 
-- `LOOP` düğümü yok; paralellik yalnızca `PARALLEL` kapsamında (ve debate turlarında) ve tek süreç içindedir.
+- Paralellik yalnızca `PARALLEL` kapsamında (ve debate turlarında) ve tek süreç içindedir.
 - `quota-aware-failover` (kalıcı fallback durumu / `ASK_BEFORE_RETURN` politikaları) henüz bağlı değil; geri dönüş devre kesicinin yarı-açık denemesiyle otomatiktir.
 - `resume` yalnızca HUMAN kararı sonrası devamı kapsar; çökme sonrası düğüm-içi kurtarma (replay) yok.
 - Lineage/replay entegrasyonu yok; artifact hash'leri telemetride tutulur.

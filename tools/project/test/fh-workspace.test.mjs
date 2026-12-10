@@ -478,3 +478,62 @@ test('the commit example: denied by default after approval, committed once the c
     await cleanup(allowed);
   }
 });
+
+test('reset restores tracked files and removes untracked ones but keeps ignored directories', async () => {
+  const env = await fixture();
+  try {
+    await writeFile(path.join(env.target, '.gitignore'), 'node_modules/\n');
+    git(env.target, 'add', '-A');
+    git(env.target, 'commit', '-q', '-m', 'ignore');
+    const port = await portFor(env);
+    const { workspacePath } = await port.ensure('run-hhhh8888-cccc');
+    await mkdir(path.join(workspacePath, 'node_modules', 'dep'), { recursive: true });
+    await writeFile(path.join(workspacePath, 'node_modules', 'dep', 'index.js'), 'keep');
+    await port.applyChanges([
+      { path: 'README.md', content: 'changed\n' },
+      { path: 'src/new.txt', content: 'new\n' },
+    ]);
+    assert.equal((await port.diff()).manifest.length, 2);
+    await port.reset();
+    assert.equal((await port.diff()).manifest.length, 0);
+    assert.equal(await readFile(path.join(workspacePath, 'README.md'), 'utf8'), 'hello\n');
+    await assert.rejects(stat(path.join(workspacePath, 'src', 'new.txt')), /ENOENT/);
+    assert.equal(
+      await readFile(path.join(workspacePath, 'node_modules', 'dep', 'index.js'), 'utf8'),
+      'keep',
+    );
+  } finally {
+    await cleanup(env);
+  }
+});
+
+test('the refine-loop example verifies in the worktree and hands its change set to later nodes', async () => {
+  const env = await fixture();
+  try {
+    const outcome = await executeFhRun({
+      parsed: parseFhRunArgs([
+        path.join(repo, 'examples', 'workflows', 'refine-loop.yaml'),
+        '--task',
+        'Add a health note',
+        '--repo',
+        env.target,
+      ]),
+      root: env.root,
+      env: {},
+    });
+    assert.equal(outcome.result.status, 'COMPLETED');
+    const nodes = Object.fromEntries(outcome.result.nodes.map((n) => [n.nodeId, n]));
+    assert.equal(nodes.build.detail, 'loop converged after 1 iteration(s)');
+    assert.match(nodes.diff.detail, /1 file\(s\) changed/);
+    assert.equal(
+      await readFile(
+        path.join(outcome.result.state.workspace.workspacePath, 'docs', 'health.txt'),
+        'utf8',
+      ),
+      'ok\n',
+    );
+    await assert.rejects(stat(path.join(env.target, 'docs', 'health.txt')), /ENOENT/);
+  } finally {
+    await cleanup(env);
+  }
+});
