@@ -19,10 +19,10 @@ güçlü model: plan → ucuz/yerel model: kod değişikliği (izole worktree) �
 | 1.4 | Bütçe (token/maliyet/çağrı/süre), düğüm zaman aşımı, iptal | 8 | Bitti (run + rol kapsamı; sağlayıcı/dönem kapsamı ve insan override'ı sonraya) | %90 |
 | 1.5 | Yan etkili düğümler: izole worktree'de dosya düzenleme, Git, deterministik komut/test — control-plane yetki kapıları + sandbox politikası üzerinden | 25 | Yürütücü altyapısı var (control-plane), runner entegrasyonu yok | %10 |
 | 1.6 | "Üreten ≠ inceleyen" bağımsızlık kuralının runner'da zorlanması | 5 | Başlanmadı | %0 |
-| 1.7 | Onay bütünlüğü: imzalı karar / ayrı onay kanalı (ajan kendi çıktısını onaylayamamalı) | 7 | Başlanmadı | %0 |
+| 1.7 | Onay bütünlüğü: parola korumalı Ed25519 imzalı karar + güven zinciri (ajan kendi çıktısını onaylayamaz) | 7 | Bitti; kök sabitleme (git HEAD karşılaştırması), imzalı override, donanım anahtarı sonraya | %85 |
 | 1.8 | Pilot görev: gerçek bir repoda uçtan uca koşu + kılavuz | 10 | Başlanmadı | %0 |
 
-**Hedef 1 toplam: ≈ %49** — ağırlıklı ortalama (0,9×30 + 0,5×5 + 1,0×10 + 0,9×8 + 0,1×25 = 49,2 / 100). Bu bir efor tahminidir, takvim sözü değildir.
+**Hedef 1 toplam: ≈ %55** — ağırlıklı ortalama (0,9×30 + 0,5×5 + 1,0×10 + 0,9×8 + 0,1×25 + 0,85×7 = 55,2 / 100). Bu bir efor tahminidir, takvim sözü değildir.
 
 ### Hedef 2 — Ortak veri ve ajanlar arası tartışma (Hedef 1 bitince)
 

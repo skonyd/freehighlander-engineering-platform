@@ -5,6 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 
+import { executeApproverInit, parseApproverArgs } from '../lib/fh-approver.mjs';
 import {
   buildNamedProviders,
   executeFhCircuits,
@@ -19,6 +20,20 @@ import {
   parseFhRunArgs,
   runExitCode,
 } from '../lib/fh-run.mjs';
+
+const PASS = 'correct horse battery';
+const answers = (...values) => {
+  const queue = [...values];
+  return async () => queue.shift();
+};
+async function bootstrapApprover(root, home, id = 'tester') {
+  await executeApproverInit({
+    parsed: parseApproverArgs(['init', '--id', id]),
+    root,
+    env: { FH_APPROVER_HOME: home },
+    readPassphrase: answers(PASS, PASS),
+  });
+}
 
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
@@ -144,6 +159,9 @@ test('fh run halts at a HUMAN node, records a decision and resumes', async () =>
       '--task',
       'Add a health endpoint',
     ]);
+    const home = path.join(root, 'approver-home');
+    const env = { FH_APPROVER_HOME: home };
+    await bootstrapApprover(root, home);
     const first = await executeFhRun({ parsed, root, env: {} });
     assert.equal(first.result.status, 'HUMAN_REQUIRED');
     assert.match(formatRunSummary(first), /review:  npm run fh -- run decide/);
@@ -182,8 +200,40 @@ test('fh run halts at a HUMAN node, records a decision and resumes', async () =>
       '--by',
       'tester',
     ]);
-    const decided = await executeFhDecide({ parsed: decide, root });
+    await assert.rejects(
+      executeFhDecide({
+        parsed: decide,
+        root,
+        env,
+        readPassphrase: async () => 'wrong passphrase!!',
+      }),
+      /incorrect passphrase/,
+    );
+    await assert.rejects(
+      executeFhDecide({
+        parsed: parseFhRunArgs([
+          'decide',
+          runId,
+          '--node',
+          'approve',
+          '--approve',
+          '--by',
+          'mallory',
+        ]),
+        root,
+        env,
+        readPassphrase: async () => PASS,
+      }),
+      /not trusted/,
+    );
+    const decided = await executeFhDecide({
+      parsed: decide,
+      root,
+      env,
+      readPassphrase: async () => PASS,
+    });
     assert.equal(decided.recorded, true);
+    assert.equal(decided.decision.signature.algorithm, 'ed25519');
     assert.match(formatDecideSummary(decided, decide), /recorded APPROVE/);
 
     const resumed = await executeFhResume({
@@ -297,6 +347,9 @@ test('fh run executes the verdict example and escalates NEEDS_HUMAN through deci
       path.join(repo, '.freehighlander', 'data-policy.yaml'),
       path.join(root, '.freehighlander', 'data-policy.yaml'),
     );
+    const home = path.join(root, 'approver-home');
+    const env = { FH_APPROVER_HOME: home };
+    await bootstrapApprover(root, home);
     const example = path.join(repo, 'examples', 'workflows', 'code-review-verdict.yaml');
     const passed = await executeFhRun({
       parsed: parseFhRunArgs([example, '--task', 'Add a health endpoint']),
@@ -333,7 +386,11 @@ test('fh run executes the verdict example and escalates NEEDS_HUMAN through deci
       '--by',
       'tester',
     ]);
-    assert.equal((await executeFhDecide({ parsed: decide, root })).recorded, true);
+    assert.equal(
+      (await executeFhDecide({ parsed: decide, root, env, readPassphrase: async () => PASS }))
+        .recorded,
+      true,
+    );
     const resumed = await executeFhResume({
       parsed: parseFhRunArgs(['resume', runId]),
       root,
@@ -398,4 +455,196 @@ test('cancelled runs are resumable and report exit code 130', async () => {
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+async function haltedHumanRun(root) {
+  await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+  await cp(
+    path.join(repo, '.freehighlander', 'data-policy.yaml'),
+    path.join(root, '.freehighlander', 'data-policy.yaml'),
+  );
+  const parsed = parseFhRunArgs([
+    path.join(repo, 'examples', 'workflows', 'plan-human-gate.yaml'),
+    '--task',
+    'Add a health endpoint',
+  ]);
+  return (await executeFhRun({ parsed, root, env: {} })).result.runId;
+}
+
+test('unsigned, forged or untrusted decisions are rejected on resume (fail-closed)', async () => {
+  const {
+    readRunState,
+    recordOperatorDecision,
+    buildNodeApprovalRequest,
+    withDecision,
+    writeRunState,
+  } = await import('../../../packages/runner/dist/index.js');
+  const { createHash } = await import('node:crypto');
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-forge-'));
+  try {
+    const home = path.join(root, 'approver-home');
+    const runId = await haltedHumanRun(root);
+    const runsDir = path.join(root, '.freehighlander', 'runtime', 'runs');
+
+    // no approver configured at all: even a perfectly hash-bound decision is not accepted
+    const state = await readRunState(runsDir, runId);
+    const spec = await loadWorkflowFile(state.workflowFile);
+    const request = buildNodeApprovalRequest({
+      runId,
+      workflowHash: state.workflowHash,
+      bindingPlanHashes: state.bindingPlanHashes,
+      riskTier: spec.riskTier,
+      nodeId: 'approve',
+      upstream: [{ id: 'plan', text: state.outputs.plan }],
+    });
+    const unsigned = recordOperatorDecision(request, 'agent', 'APPROVE');
+    await writeRunState(runsDir, withDecision(state, 'approve', unsigned));
+    const noTrust = await executeFhResume({
+      parsed: parseFhRunArgs(['resume', runId]),
+      root,
+      env: {},
+    });
+    assert.equal(noTrust.result.status, 'HUMAN_REQUIRED');
+    assert.match(
+      noTrust.result.nodes.find((n) => n.nodeId === 'approve').detail,
+      /no trusted approvers/,
+    );
+
+    // a trusted approver exists, but the agent still cannot sign: unsigned and fake signatures fail
+    await bootstrapApprover(root, home);
+    const unsignedAgain = await executeFhResume({
+      parsed: parseFhRunArgs(['resume', runId]),
+      root,
+      env: {},
+    });
+    assert.match(
+      unsignedAgain.result.nodes.find((n) => n.nodeId === 'approve').detail,
+      /not signed/,
+    );
+
+    const fake = {
+      ...unsigned,
+      approverId: 'tester',
+      decisionHash: createHash('sha256').update('x').digest('hex'),
+      signature: {
+        algorithm: 'ed25519',
+        approverId: 'tester',
+        signedAt: new Date().toISOString(),
+        signature: Buffer.alloc(64).toString('base64'),
+      },
+    };
+    await writeRunState(runsDir, {
+      ...(await readRunState(runsDir, runId)),
+      decisions: { approve: fake },
+    });
+    const forged = await executeFhResume({
+      parsed: parseFhRunArgs(['resume', runId]),
+      root,
+      env: {},
+    });
+    assert.equal(forged.result.status, 'HUMAN_REQUIRED');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('approver init builds a sponsored trust chain and list reports it', async () => {
+  const { executeApproverList, formatApproverInit, formatApproverList, readTrustStore, trustFile } =
+    await import('../lib/fh-approver.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-approver-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    const home = path.join(root, 'home');
+    const env = { FH_APPROVER_HOME: home };
+    const init = (args, ...secrets) =>
+      executeApproverInit({
+        parsed: parseApproverArgs(['init', ...args]),
+        root,
+        env,
+        readPassphrase: answers(...secrets),
+      });
+
+    assert.match(
+      formatApproverList(await executeApproverList({ root })),
+      /no approvers configured/,
+    );
+    const rootApprover = await init(['--id', 'alice'], PASS, PASS);
+    assert.equal(rootApprover.root, true);
+    assert.match(formatApproverInit(rootApprover), /trust root/);
+
+    await assert.rejects(init(['--id', 'bob'], PASS, PASS), /--sponsor/);
+    await assert.rejects(init(['--id', 'bob', '--sponsor', 'nobody'], PASS, PASS), /not trusted/);
+    await assert.rejects(
+      init(['--id', 'alice', '--sponsor', 'alice'], PASS, PASS),
+      /already exists/,
+    );
+    await assert.rejects(
+      init(['--id', 'bob', '--sponsor', 'alice'], 'wrong passphrase!!', PASS, PASS),
+      /incorrect passphrase/,
+    );
+    await assert.rejects(
+      init(
+        ['--id', 'bob', '--sponsor', 'alice'],
+        PASS,
+        'another passphrase 1',
+        'mismatch passphrase',
+      ),
+      /do not match/,
+    );
+    await assert.rejects(
+      init(['--id', 'bob', '--sponsor', 'alice'], PASS, 'short', 'short'),
+      /at least 12/,
+    );
+
+    const bob = await init(
+      ['--id', 'bob', '--sponsor', 'alice'],
+      PASS,
+      'bobs long passphrase',
+      'bobs long passphrase',
+    );
+    assert.equal(bob.sponsor, 'alice');
+    assert.match(formatApproverInit(bob), /sponsored by alice/);
+    const listed = await executeApproverList({ root });
+    assert.deepEqual(
+      listed.approvers.map((a) => [a.id, a.trusted, a.addedBy]),
+      [
+        ['alice', true, null],
+        ['bob', true, 'alice'],
+      ],
+    );
+    assert.match(formatApproverList(listed), /bob\s+TRUSTED\s+\w+\s+sponsor=alice/);
+
+    // hand-editing the trust store cannot add an approver: the entry has no valid sponsor signature
+    const store = await readTrustStore(root);
+    const evil = { ...store.approvers[1], id: 'mallory' };
+    const { writeFile } = await import('node:fs/promises');
+    await writeFile(
+      trustFile(root),
+      JSON.stringify({ ...store, approvers: [...store.approvers, evil] }),
+      'utf8',
+    );
+    const tampered = await executeApproverList({ root });
+    assert.equal(tampered.approvers.find((a) => a.id === 'mallory').trusted, false);
+    assert.ok(tampered.errors.length > 0);
+    await assert.rejects(
+      init(['--id', 'carol', '--sponsor', 'alice'], PASS, PASS, PASS),
+      /invalid entries/,
+    );
+
+    await writeFile(trustFile(root), '{broken', 'utf8');
+    await assert.rejects(executeApproverList({ root }), /unreadable/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('approver argument parsing', () => {
+  assert.equal(parseApproverArgs(['list']).command, 'list');
+  assert.throws(() => parseApproverArgs(['list', 'x']), /unexpected arguments/);
+  assert.throws(() => parseApproverArgs([]), /unknown approver command/);
+  assert.throws(() => parseApproverArgs(['init']), /--id is required/);
+  assert.throws(() => parseApproverArgs(['init', '--id']), /requires a value/);
+  assert.throws(() => parseApproverArgs(['init', '--id', 'x', '--wat', 'y']), /unknown option/);
+  assert.throws(() => parseApproverArgs(['init', '--id', '../x']), /approver id/);
+  assert.equal(parseApproverArgs(['init', '--id', 'ab', '--sponsor', 'cd']).sponsor, 'cd');
 });

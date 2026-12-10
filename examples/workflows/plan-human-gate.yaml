@@ -1,7 +1,8 @@
 # Human approval demo: the run halts at `approve` until an operator decides, then resumes.
 #   npm run fh -- run examples/workflows/plan-human-gate.yaml --task "Add a /health endpoint"
+#   npm run fh -- approver init --id <you>                                # once: creates your signing key
 #   npm run fh -- run decide <runId> --node approve                       # review what you approve
-#   npm run fh -- run decide <runId> --node approve --approve --by "<your name>"
+#   npm run fh -- run decide <runId> --node approve --approve --by <you>  # asks for your passphrase
 #   npm run fh -- run resume <runId>
 id: plan-human-gate
 version: 1.0.0

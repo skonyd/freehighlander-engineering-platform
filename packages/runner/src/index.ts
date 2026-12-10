@@ -64,3 +64,22 @@ export {
   type BudgetSpec,
   type Pricing,
 } from './budget.js';
+export {
+  MIN_PASSPHRASE_LENGTH,
+  createApproverKey,
+  createTrustEntry,
+  requireApproverId,
+  signDecision,
+  trustedDecisionVerifier,
+  unlockApproverKey,
+  validateApproverKeyFile,
+  verifySignedDecision,
+  verifyTrustStore,
+  type ApproverKeyFile,
+  type DecisionSignature,
+  type DecisionVerification,
+  type SignedHumanDecision,
+  type TrustStore,
+  type TrustVerification,
+  type TrustedApprover,
+} from './approvers.js';

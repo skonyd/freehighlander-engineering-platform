@@ -21,7 +21,9 @@ kapalı kalır (fail-closed); sağlayıcı hataları ham mesaj sızdırmadan sı
 
 ```bash
 npm run fh -- run <workflow.yaml|json> --task "<metin>" [seçenekler]
-npm run fh -- run decide <runId> --node <id> [--approve|--deny --by "<ad>"]
+npm run fh -- approver init --id <ad> [--sponsor <mevcut onaylayıcı>]
+npm run fh -- approver list
+npm run fh -- run decide <runId> --node <id> [--approve|--deny --by <onaylayıcı>]
 npm run fh -- run resume <runId>
 npm run fh -- run circuits [--reset <providerId>|--reset-all]
 ```
@@ -194,7 +196,7 @@ circuitBreaker: { failureThreshold: 3, openDurationMs: 60000 }   # varsayılanla
 
 ```bash
 npm run fh -- run decide <runId> --node approve                          # neyi onayladığını gör (karar yazmaz)
-npm run fh -- run decide <runId> --node approve --approve --by "Ad Soyad"  # ya da --deny
+npm run fh -- run decide <runId> --node approve --approve --by <onaylayıcı>   # ya da --deny; parolanı sorar
 npm run fh -- run resume <runId>                                         # kararı doğrular, kalan düğümleri çalıştırır
 ```
 
@@ -202,13 +204,16 @@ Güvenlik özellikleri:
 
 - Onay isteği **tam bağlıdır**: workflow hash'i, çözülmüş binding planları, risk katmanı ve insanın
   incelediği üst düğüm çıktıları istek hash'ine girer (`createHumanApprovalRequest`).
-- Karar yalnızca `HUMAN` ilkesiyle üretilebilir (`recordOperatorDecision`); runner kütüphanesi kendi başına
-  karar üretmez, model çıktısı karar yerine geçmez.
+- Karar **imzalıdır** (Ed25519). Onaylayıcı anahtarı `fh approver init` ile oluşturulur: özel anahtar senin
+  parolanla şifrelenir ve repo dışında durur; `decide` parolayı yalnızca etkileşimli terminalden alır.
+  Güvenilen onaylayıcılar `.freehighlander/approvers.json` zincirindedir (ilk kayıt kök, sonrakiler mevcut bir
+  onaylayıcı tarafından imzalanır). Ayrıntılar ve sınırlar: [APPROVAL-INTEGRITY](../security/APPROVAL-INTEGRITY.md).
+- `resume` imzayı da doğrular: imzasız, sahte, güvenilmeyen ya da bayat karar reddedilir; güvenilen onaylayıcı
+  yoksa hiçbir karar kabul edilmez.
 - `resume` kararı yeniden doğrular: kanıt değiştiyse (bayat) ya da karar hash'i uyuşmuyorsa (sahte) karar
   **reddedilir**, düğüm `HUMAN_REQUIRED` kalır. Workflow dosyası değiştiyse `resume` reddedilir.
 - `--deny` düğümü başarısız yapar, sonrası bloke olur. Telemetri: `human.required` → `human.decision`.
-- Güven modeli yerel tek kullanıcılıdır: `--by` bir kimlik doğrulaması değildir; kurumsal kimlik FH-KUIKA-10
-  sınırının (ADR-0023) konusudur.
+- Güven modeli yerel tek kullanıcılıdır; kurumsal kimlik ADR-0023 sınırının konusudur.
 
 Demo: `examples/workflows/plan-human-gate.yaml`.
 
