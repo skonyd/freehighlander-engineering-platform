@@ -13,7 +13,7 @@ import {
   parseDataPolicyYaml,
 } from '../../../packages/governance/dist/index.js';
 import { openFileCircuitStore, readRunState } from '../../../packages/runner/dist/index.js';
-import { loadTrust } from './fh-approver.mjs';
+import { committedTrustRoot, loadTrust } from './fh-approver.mjs';
 import { isLocalEndpoint, loadWorkflowFile, providerApiKey } from './fh-run.mjs';
 import { loadCommandRegistry } from './fh-workspace.mjs';
 
@@ -165,6 +165,11 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
     );
   }
   for (const problem of trust.errors) warnings.push(`approver trust store: ${problem}`);
+  if (approvers.trusted.length > 0 && !committedTrustRoot(root)) {
+    warnings.push(
+      'the approver trust store is not committed to git: commit .freehighlander/approvers.json so its root is pinned',
+    );
+  }
 
   // circuits
   let openCircuits = [];

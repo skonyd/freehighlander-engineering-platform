@@ -119,7 +119,7 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`
 
-## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %88
+## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %89
 
 - [x] 1.1 Orkestrasyon çekirdeği (`fh run`)
 - [x] 1.2 Sağlayıcılar: Gemini + doğal Anthropic adaptörü CLI'da bağlı (OpenAI için OpenAI uyumlu uç)
@@ -127,7 +127,7 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [x] 1.4 Bütçe / zaman aşımı / iptal (run + rol kapsamı)
 - [x] 1.5 COMMAND düğümleri: izole worktree'de apply-changes / kayıtlı komut / diff / GIT_WRITE kapılı yerel commit (OS izolasyonu açık)
 - [x] 1.6 "Üreten ≠ inceleyen" bağımsızlık kuralı (yükleme anında, gerekçeli muafiyet)
-- [x] 1.7 Onay bütünlüğü (parola korumalı imzalı karar + güven zinciri; kök sabitleme/override sonraya)
+- [x] 1.7 Onay bütünlüğü (parola korumalı imzalı karar + güven zinciri + kökün git HEAD'e sabitlenmesi; imzalı override/iptal sonraya)
 - [~] 1.8 Pilot görev + kılavuz (hazırlık bitti: `fh run check`, `docs/guides/PILOT.md`, şablon; gerçek koşu operatörde)
 
 ## Hedef 2 — Ortak veri ve ajanlar arası tartışma (Hedef 1'den sonra) — ≈ %8
