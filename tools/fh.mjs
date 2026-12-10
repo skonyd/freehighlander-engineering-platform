@@ -95,6 +95,17 @@ if (process.argv[2] === 'run') {
       console.log(parsed.json ? JSON.stringify(report, null, 2) : formatCheck(report));
       process.exit(report.ok ? 0 : 1);
     }
+    if (parsed.command === 'verify' || parsed.command === 'lineage') {
+      const audit = await import('./project/lib/fh-audit.mjs');
+      if (parsed.command === 'verify') {
+        const report = await audit.executeFhVerify({ parsed, root });
+        console.log(audit.formatVerify(report));
+        process.exit(report.ok ? 0 : 1);
+      }
+      const thread = await audit.executeFhLineage({ parsed, root });
+      console.log(parsed.json ? JSON.stringify(thread, null, 2) : audit.formatLineage(thread));
+      process.exit(0);
+    }
     if (parsed.command === 'cleanup') {
       const { executeFhCleanup, formatCleanup } = await import('./project/lib/fh-check.mjs');
       console.log(formatCleanup(await executeFhCleanup({ parsed, root })));
