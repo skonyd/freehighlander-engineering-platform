@@ -52,6 +52,32 @@ edges:
 Desteklenen düğüm türleri: `MODEL`, `GATE`, `HUMAN`. Diğer türler (`PARALLEL`, `LOOP`, `DEBATE`, ...)
 şimdilik **BLOCKED** olur ve nedeni raporlanır — sessizce geçilmez.
 
+## Sağlayıcı bağlamaları ve fallback
+
+Roller doğrudan `model` yerine sıralı `bindings` listesi kullanabilir. Sağlayıcılar ve bağlamalar
+aynı dosyada tanımlanır; çalıştırma başlamadan önce her rol için bir `BindingPlan` çözülür
+(risk katmanı, yetenek ve bağımsızlık kontrolleri; plan hash'i `run.started` olayına yazılır).
+
+```yaml
+riskTier: NORMAL                 # NORMAL | HIGH | CRITICAL
+providers:
+  local:  { type: openai-compatible, baseUrl: http://127.0.0.1:1234/v1 }
+  backup: { type: mock }         # mock + failWith: quota_exhausted => çevrimdışı fallback denemesi
+bindings:
+  planner-local:  { provider: local,  model: qwen }
+  planner-backup: { provider: backup, model: small }
+roles:
+  planner: { bindings: [planner-local, planner-backup], instructions: "..." }
+```
+
+Kurallar (çekirdek ilkeden): fallback **yalnızca erişilebilirlik** hatalarında ilerler
+(`quota_exhausted`, `rate_limited`, `auth_unavailable`, `provider_unavailable`, `transport_failure`).
+`semantic_failure`, `malformed_output` ve bilinmeyen hatalar zinciri **ilerletmez** — farklı bir
+modelden "daha iyi cevap" aranmaz. Egress politikası her aday için ayrı değerlendirilir; reddedilen
+aday atlanır. API anahtarı: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (yoksa `FH_PROVIDER_API_KEY`).
+Provider/binding kimlikleri 3–128 karakter olmalıdır. Çevrimdışı demo:
+`examples/workflows/plan-review-fallback.yaml`.
+
 ## Çıktılar
 
 - `.freehighlander/runtime/events.jsonl` — telemetri (ham prompt/yanıt yok; yalnızca hash ve metrik)
@@ -61,6 +87,6 @@ Desteklenen düğüm türleri: `MODEL`, `GATE`, `HUMAN`. Diğer türler (`PARALL
 ## Bilinen sınırlar (sonraki adımlar)
 
 - Düğümler sıralı çalışır; `PARALLEL`/`LOOP`/`DEBATE` yok.
-- Rol→model bağlaması workflow dosyasındadır; `binding-registry` ve fallback entegrasyonu henüz bağlı değil.
+- Devre kesici (circuit breaker) ve cooldown/geri dönüş (`quota-aware-failover`) henüz bağlı değil; fallback her düğümde sıfırdan denenir.
 - Kesintiden sonra devam (resume) ve insan kararını işleme yok.
 - Lineage/replay entegrasyonu yok; artifact hash'leri telemetride tutulur.

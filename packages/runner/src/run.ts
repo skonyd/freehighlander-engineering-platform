@@ -4,7 +4,15 @@ import path from 'node:path';
 
 import { prepareProviderEgress, type DataPolicy } from '@freehighlander/governance';
 import type { FailureClass } from '@freehighlander/telemetry';
-import type { ProviderAdapter } from '@freehighlander/model-runtime';
+import {
+  BindingRegistry,
+  ProviderRegistry,
+  isAvailabilityFailure,
+  resolveBindingPlan,
+  type BindingPlan,
+  type ProviderAdapter,
+  type ProviderFailureKind,
+} from '@freehighlander/model-runtime';
 import {
   createInitialNodeStates,
   propagateWorkflowStates,
@@ -15,12 +23,28 @@ import { TelemetryEmitter, newRunId, type EventSink } from '@freehighlander/tele
 
 import { evaluateGate, type RunnableWorkflowSpec } from './spec.js';
 
+export interface NamedProvider {
+  readonly adapter: ProviderAdapter;
+  /** True when the endpoint is not on this machine (affects egress policy). */
+  readonly remote: boolean;
+}
+
+interface Attempt {
+  readonly bindingId?: string;
+  readonly providerId: string;
+  readonly model: string;
+  readonly effort?: string;
+}
+
 export type RunStatus = 'COMPLETED' | 'FAILED' | 'HUMAN_REQUIRED' | 'BLOCKED';
 
 export interface RunWorkflowOptions {
   readonly spec: RunnableWorkflowSpec;
   readonly task: string;
+  /** Default provider, used by roles that name a `model` directly. */
   readonly provider: ProviderAdapter;
+  /** Named providers referenced by workflow bindings (keyed by provider id). */
+  readonly providers?: Readonly<Record<string, NamedProvider>>;
   readonly sink: EventSink;
   readonly dataPolicy: DataPolicy;
   /** True when the provider endpoint is not on this machine (affects egress policy). */
@@ -73,6 +97,55 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     options.now ? { now: options.now } : {},
   );
 
+  const named: Record<string, NamedProvider> = {
+    [provider.id]: { adapter: provider, remote: options.remote },
+    ...(options.providers ?? {}),
+  };
+  const providerFor = (id: string): NamedProvider => {
+    const found = named[id];
+    if (!found) throw new Error(`provider ${id} is not available to the runner`);
+    return found;
+  };
+
+  // Resolve every role's binding plan up front: invalid bindings fail before any model call.
+  const bindingPlans = new Map<string, BindingPlan>();
+  const providerRegistry = new ProviderRegistry();
+  const bindingRegistry = new BindingRegistry();
+  const registeredProviders = new Set<string>();
+  for (const [roleName, role] of Object.entries(spec.roles)) {
+    if (!role.bindings) continue;
+    for (const bindingId of role.bindings) {
+      const definition = spec.bindings[bindingId]!;
+      if (!registeredProviders.has(definition.provider)) {
+        providerRegistry.register(providerFor(definition.provider).adapter);
+        registeredProviders.add(definition.provider);
+      }
+      try {
+        bindingRegistry.get(bindingId);
+      } catch {
+        bindingRegistry.register({
+          id: bindingId,
+          version: '1.0.0',
+          providerId: definition.provider,
+          model: definition.model,
+          ...(definition.effort ? { effort: definition.effort } : {}),
+          allowedRiskTiers: ['NORMAL', 'HIGH', 'CRITICAL'],
+          independenceGroup: definition.independenceGroup ?? bindingId,
+        });
+      }
+    }
+    const [primary, ...fallbacks] = role.bindings;
+    bindingPlans.set(
+      roleName,
+      resolveBindingPlan(providerRegistry, bindingRegistry, {
+        logicalRole: roleName,
+        riskTier: spec.riskTier,
+        primaryBindingId: primary as string,
+        fallbackBindingIds: fallbacks,
+      }),
+    );
+  }
+
   const outputs = new Map<string, string>();
   const details = new Map<string, string>();
   const artifacts = new Map<string, { hash: string; path?: string }>();
@@ -83,7 +156,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
   const predecessors = (nodeId: string): string[] =>
     workflow.definition.edges.filter((edge) => edge.to === nodeId).map((edge) => edge.from);
 
-  await emitter.emit('run.started', { taskHash: sha256(options.task), provider: provider.id });
+  await emitter.emit('run.started', {
+    taskHash: sha256(options.task),
+    provider: provider.id,
+    bindingPlans: Object.fromEntries([...bindingPlans].map(([role, plan]) => [role, plan.hash])),
+  });
 
   for (;;) {
     const ready = workflow.definition.nodes
@@ -142,92 +219,145 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         `Task: ${options.task}`,
       ].join('\n\n');
 
-      const egress = prepareProviderEgress(options.dataPolicy, {
-        packetId: `${runId}:${node.id}`,
-        providerId: provider.id,
-        classification: spec.classification,
-        remote: options.remote,
-        policyApproved: options.policyApproved === true,
-        providerBindingApproved: false,
-        payload: { input },
-      });
-      await emitter.emit('provider.egress.decision', egress.telemetryPayload, nodeMeta);
+      const attempts: Attempt[] = role.bindings
+        ? bindingPlans.get(node.role as string)!.bindings.map((binding) => ({
+            bindingId: binding.bindingId,
+            providerId: binding.providerId,
+            model: binding.model,
+            ...(binding.effort ? { effort: binding.effort } : {}),
+          }))
+        : [
+            {
+              providerId: provider.id,
+              model: role.model as string,
+              ...(role.effort ? { effort: role.effort } : {}),
+            },
+          ];
 
-      if (!egress.packet) {
-        details.set(node.id, `provider egress denied: ${egress.decision.reason}`);
-        set(node.id, 'FAILED');
+      let succeeded = false;
+      let lastDetail = 'no provider attempt was made';
+      let lastFailureClass: FailureClass = 'unknown';
+      for (const [index, attempt] of attempts.entries()) {
+        const target = providerFor(attempt.providerId);
+        const egress = prepareProviderEgress(options.dataPolicy, {
+          packetId: `${runId}:${node.id}:${index}`,
+          providerId: attempt.providerId,
+          ...(attempt.bindingId ? { providerBindingId: attempt.bindingId } : {}),
+          classification: spec.classification,
+          remote: target.remote,
+          policyApproved: options.policyApproved === true,
+          providerBindingApproved: false,
+          payload: { input },
+        });
+        await emitter.emit('provider.egress.decision', egress.telemetryPayload, nodeMeta);
+
+        if (!egress.packet) {
+          lastDetail = `provider egress denied: ${egress.decision.reason}`;
+          lastFailureClass = 'policy';
+          continue;
+        }
+
+        const modelMeta = {
+          logicalRole: node.role as string,
+          ...(attempt.bindingId ? { bindingId: attempt.bindingId } : {}),
+          provider: attempt.providerId,
+          model: attempt.model,
+          ...(attempt.effort ? { effort: attempt.effort } : {}),
+        };
         await emitter.emit(
-          'node.completed',
-          { nodeId: node.id, reason: 'egress_denied' },
-          { ...nodeMeta, execution: { status: 'FAILED', failureClass: 'policy' } },
+          'model.call.started',
+          { nodeId: node.id, inputHash: egress.packet.contentHash, attempt: index },
+          { ...nodeMeta, model: modelMeta },
         );
-        states = propagateWorkflowStates(workflow, states);
-        continue;
+        const callStarted = Date.now();
+        try {
+          const response = await target.adapter.invoke({
+            logicalRole: node.role as string,
+            input: (egress.packet.sanitizedPayload as { input: string }).input,
+            model: attempt.model,
+            ...(attempt.effort ? { effort: attempt.effort } : {}),
+            timeoutMs: options.timeoutMs ?? 120_000,
+          });
+          const outputHash = sha256(response.output);
+          let artifactPath: string | undefined;
+          if (options.artifactDir) {
+            const directory = path.join(options.artifactDir, runId);
+            await mkdir(directory, { recursive: true });
+            artifactPath = path.join(directory, `${node.id}.md`);
+            await writeFile(artifactPath, response.output, { encoding: 'utf8', mode: 0o600 });
+          }
+          artifacts.set(node.id, {
+            hash: outputHash,
+            ...(artifactPath ? { path: artifactPath } : {}),
+          });
+          outputs.set(node.id, response.output);
+          await emitter.emit(
+            'model.call.completed',
+            { nodeId: node.id, outputHash, attempt: index },
+            {
+              ...nodeMeta,
+              model: modelMeta,
+              execution: {
+                status: 'SUCCEEDED',
+                durationMs: Date.now() - callStarted,
+                fallbackCount: index,
+              },
+              usage: response.usage ?? {},
+            },
+          );
+          await emitter.emit(
+            'artifact.created',
+            { nodeId: node.id, outputHash, bytes: Buffer.byteLength(response.output) },
+            { ...nodeMeta, artifactIds: [outputHash] },
+          );
+          set(node.id, 'PASSED');
+          succeeded = true;
+          break;
+        } catch (error) {
+          const kind = (error as { kind?: ProviderFailureKind }).kind;
+          const failureClass = failureClassOf(kind);
+          lastDetail = `provider call failed (${kind ?? 'unknown'})`;
+          lastFailureClass = failureClass;
+          await emitter.emit(
+            'model.call.completed',
+            { nodeId: node.id, errorKind: kind ?? 'unknown', attempt: index },
+            {
+              ...nodeMeta,
+              model: modelMeta,
+              execution: {
+                status: 'FAILED',
+                durationMs: Date.now() - callStarted,
+                failureClass,
+                fallbackCount: index,
+              },
+            },
+          );
+          // Only availability failures may advance the chain. Semantic/malformed/unknown
+          // failures never shop for another model's answer.
+          if (kind === undefined || !isAvailabilityFailure(kind)) break;
+          await emitter.emit(
+            'provider.unavailable',
+            { nodeId: node.id, bindingId: attempt.bindingId ?? null, failureKind: kind },
+            {
+              ...nodeMeta,
+              provider: { id: attempt.providerId, available: false, failureKind: kind },
+            },
+          );
+        }
       }
 
-      const safeInput = (egress.packet.sanitizedPayload as { input: string }).input;
-      const modelMeta = {
-        logicalRole: node.role as string,
-        provider: provider.id,
-        model: role.model,
-        ...(role.effort ? { effort: role.effort } : {}),
-      };
-      await emitter.emit(
-        'model.call.started',
-        { nodeId: node.id, inputHash: egress.packet.contentHash },
-        { ...nodeMeta, model: modelMeta },
-      );
-      try {
-        const response = await provider.invoke({
-          logicalRole: node.role as string,
-          input: safeInput,
-          model: role.model,
-          ...(role.effort ? { effort: role.effort } : {}),
-          timeoutMs: options.timeoutMs ?? 120_000,
-        });
-        const outputHash = sha256(response.output);
-        let artifactPath: string | undefined;
-        if (options.artifactDir) {
-          const directory = path.join(options.artifactDir, runId);
-          await mkdir(directory, { recursive: true });
-          artifactPath = path.join(directory, `${node.id}.md`);
-          await writeFile(artifactPath, response.output, { encoding: 'utf8', mode: 0o600 });
-        }
-        artifacts.set(node.id, {
-          hash: outputHash,
-          ...(artifactPath ? { path: artifactPath } : {}),
-        });
-        outputs.set(node.id, response.output);
-        await emitter.emit(
-          'model.call.completed',
-          { nodeId: node.id, outputHash },
-          {
-            ...nodeMeta,
-            model: modelMeta,
-            execution: { status: 'SUCCEEDED', durationMs: Date.now() - started },
-            usage: response.usage ?? {},
-          },
-        );
-        await emitter.emit(
-          'artifact.created',
-          { nodeId: node.id, outputHash, bytes: Buffer.byteLength(response.output) },
-          { ...nodeMeta, artifactIds: [outputHash] },
-        );
-        set(node.id, 'PASSED');
-      } catch (error) {
-        const kind = (error as { kind?: string }).kind;
-        const failureClass: FailureClass = failureClassOf(kind);
-        details.set(node.id, `provider call failed (${kind ?? 'unknown'})`);
-        await emitter.emit(
-          'model.call.completed',
-          { nodeId: node.id, errorKind: kind ?? 'unknown' },
-          {
-            ...nodeMeta,
-            model: modelMeta,
-            execution: { status: 'FAILED', durationMs: Date.now() - started, failureClass },
-          },
-        );
+      if (!succeeded) {
+        details.set(node.id, lastDetail);
         set(node.id, 'FAILED');
+        if (lastFailureClass === 'policy') {
+          await emitter.emit(
+            'node.completed',
+            { nodeId: node.id, reason: 'egress_denied' },
+            { ...nodeMeta, execution: { status: 'FAILED', failureClass: 'policy' } },
+          );
+          states = propagateWorkflowStates(workflow, states);
+          continue;
+        }
       }
     }
 
@@ -273,7 +403,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
   };
 }
 
-function failureClassOf(kind: string | undefined): FailureClass {
+function failureClassOf(kind: ProviderFailureKind | undefined): FailureClass {
   switch (kind) {
     case 'quota_exhausted':
       return 'quota';

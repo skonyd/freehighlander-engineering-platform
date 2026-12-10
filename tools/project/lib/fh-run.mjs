@@ -23,7 +23,8 @@ options:
   --json                              print the full result as JSON
 
 env:
-  FH_PROVIDER_API_KEY                 API key for openai-compatible (never passed as an argument)`;
+  FH_PROVIDER_API_KEY                 API key for openai-compatible (never passed as an argument)
+  FH_PROVIDER_API_KEY_<PROVIDER_ID>   per-provider key for providers declared in the workflow file`;
 
 export function parseFhRunArgs(argv) {
   const options = { provider: 'mock', json: false };
@@ -85,11 +86,14 @@ export async function executeFhRun({ parsed, root, env = process.env, now }) {
     });
   }
 
+  const providers = buildNamedProviders(spec.providers, env);
+
   const eventsFile = path.join(runtimeDir, 'events.jsonl');
   const result = await runWorkflow({
     spec,
     task: parsed.task,
     provider,
+    providers,
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
     remote,
@@ -107,6 +111,29 @@ export async function executeFhRun({ parsed, root, env = process.env, now }) {
     store.close();
   }
   return { result, databasePath, eventsFile };
+}
+
+export function buildNamedProviders(specs, env = process.env) {
+  const providers = {};
+  for (const [id, definition] of Object.entries(specs)) {
+    if (definition.type === 'mock') {
+      providers[id] = { adapter: new MockProviderAdapter(id, definition.failWith), remote: false };
+    } else {
+      const remote = !isLocalEndpoint(definition.baseUrl);
+      const apiKey =
+        env[`FH_PROVIDER_API_KEY_${id.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`] ??
+        env.FH_PROVIDER_API_KEY;
+      providers[id] = {
+        adapter: new OpenAiCompatibleProviderAdapter(id, {
+          baseUrl: definition.baseUrl,
+          modelLocality: remote ? 'REMOTE' : 'LOCAL',
+          ...(apiKey ? { apiKey } : {}),
+        }),
+        remote,
+      };
+    }
+  }
+  return providers;
 }
 
 export function formatRunSummary({ result, databasePath }) {

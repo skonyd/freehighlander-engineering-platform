@@ -111,6 +111,7 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [x] FH-KUIKA separated from the core into the optional `apps/kuika` workspace — PR #475
 - [x] `fh run` vertical slice: workflow → egress policy → provider → gate → artifact → telemetry → SQLite (`packages/runner`, `docs/guides/FH-RUN.md`)
 - [x] zod 4.6.7 (GHSA-mrhx-c7xc-m3w5), completed planning docs archived to `docs/archive/`, README quick start
-- [ ] `fh run` next: role/binding registry + fallback integration, PARALLEL/LOOP/DEBATE nodes, human decision + resume, lineage/replay
+- [x] `fh run`: provider/binding plans + availability-only fallback (offline demo: `plan-review-fallback.yaml`)
+- [ ] `fh run` next: human decision + resume, circuit breaker/cooldown, PARALLEL/LOOP/DEBATE nodes, lineage/replay
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`
