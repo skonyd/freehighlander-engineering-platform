@@ -335,3 +335,22 @@ export const CHANGES_SCHEMA: JsonSchemaLite = parseSchemaLite({
   required: ['summary', 'files'],
   additionalProperties: false,
 });
+
+/** Contract for one participant's position in a debate round. */
+export function debateOpinionSchema(options: readonly string[]): JsonSchemaLite {
+  return parseSchemaLite({
+    type: 'object',
+    properties: {
+      position: { type: 'string', enum: [...options] },
+      reasons: {
+        type: 'array',
+        minItems: 1,
+        maxItems: 10,
+        items: { type: 'string', minLength: 1, maxLength: 500 },
+      },
+      confidence: { type: 'integer', minimum: 0, maximum: 100 },
+    },
+    required: ['position', 'reasons'],
+    additionalProperties: false,
+  });
+}

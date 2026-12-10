@@ -16,6 +16,10 @@ export {
   type ParallelSpec,
   type BindingSpec,
   type CircuitBreakerSpec,
+  type DebateSpec,
+  type DebateStrategy,
+  MAX_DEBATE_PARTICIPANTS,
+  MAX_DEBATE_ROUNDS,
   type IndependenceSpec,
   type GateSpec,
   type ProviderSpec,
@@ -89,7 +93,12 @@ export {
   type TrustVerification,
   type TrustedApprover,
 } from './approvers.js';
-export { CHANGES_SCHEMA, MAX_CHANGE_FILES, MAX_CHANGE_FILE_BYTES } from './output-schema.js';
+export {
+  CHANGES_SCHEMA,
+  debateOpinionSchema,
+  MAX_CHANGE_FILES,
+  MAX_CHANGE_FILE_BYTES,
+} from './output-schema.js';
 export {
   DEFAULT_COMMAND_TIMEOUT_MS,
   parseChanges,

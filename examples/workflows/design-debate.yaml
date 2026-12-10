@@ -1,0 +1,50 @@
+# Bounded multi-model debate: two independent models give a structured position on a plan (round 0 is
+# independent, later rounds show peers' positions as untrusted data). Unanimity settles the node; an
+# unresolved debate escalates to a human (signed decision). Consensus is advisory and grants no authority.
+#
+#   npm run fh -- run examples/workflows/design-debate.yaml --task "Move sessions to Redis"
+#
+# Offline demo: both mocks approve. To see an escalation, change one mockJson position to "revise".
+id: design-debate
+version: 1.0.0
+classification: INTERNAL
+
+providers:
+  model-a:
+    { type: mock, mockJson: { position: approve, reasons: ['The plan is sound and incremental'] } }
+  model-b: { type: mock, mockJson: { position: approve, reasons: ['No blocking risks found'] } }
+  model-p: { type: mock }
+
+bindings:
+  planner-p: { provider: model-p, model: planner-model }
+  architect-a: { provider: model-a, model: arch-model }
+  skeptic-b: { provider: model-b, model: skeptic-model }
+
+roles:
+  planner: { bindings: [planner-p], instructions: Write a short, numbered plan for the task. }
+  architect:
+    {
+      bindings: [architect-a],
+      instructions: You are the architect. Judge the plan for design quality.,
+    }
+  skeptic:
+    {
+      bindings: [skeptic-b],
+      instructions: You are the skeptic. Look for risks,
+      gaps and hidden costs.,
+    }
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - id: decide
+    kind: DEBATE
+    debate:
+      participants: [architect, skeptic]
+      options: [approve, revise, reject]
+      passOn: [approve]
+      maxRounds: 2
+      strategy: unanimous # or majority (with 3-4 participants); add `adjudicator: <role>` for a tiebreaker
+      question: Is this plan ready to implement as written?
+
+edges:
+  - { from: plan, to: decide }

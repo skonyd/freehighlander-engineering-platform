@@ -120,6 +120,37 @@ yazan tüm atalar (planlayıcı gibi dolaylı düğümler dahil değildir — g�
   `independence: { enforce: false, reason: "pilot: tek yerel model" }` — `run.started` olayında
   `independence: WAIVED` ve gerekçe görünür. Son onay yine imzalı insan kararıdır.
 
+## Çoklu model tartışması (`DEBATE`)
+
+```yaml
+nodes:
+  - id: decide
+    kind: DEBATE
+    debate:
+      participants: [architect, skeptic]      # 2-4 rol; her biri farklı model/sağlayıcı (bağımsızlık kuralı)
+      options: [approve, revise, reject]       # izin verilen pozisyonlar
+      passOn: [approve]                        # akışı sürdüren pozisyonlar (varsayılan: ilk seçenek)
+      maxRounds: 2                             # 1-3, sınırlı
+      strategy: unanimous                      # ya da majority
+      adjudicator: judge                       # isteğe bağlı: çözülmezse karar veren bağımsız rol
+      question: Is this plan ready?
+```
+
+- **Tur 0 bağımsızdır:** katılımcılar birbirinin görüşünü görmez ve aynı anda (eşzamanlı) çağrılır. Sonraki
+  turlarda her katılımcı **diğerlerinin** yapılandırılmış pozisyonunu (pozisyon + gerekçeler) **güvenilmeyen veri**
+  olarak (`<opinion …>` bloklarında) görür; kendi görüşü gösterilmez.
+- Her görüş şemalı bir sözleşmedir (`position` ∈ options, `reasons`, isteğe bağlı `confidence`); geçersizse bir kez
+  onarılır, yine geçersizse düğüm başarısız olur. Her çağrı normal bütçe, egress, devre kesici ve fallback
+  kurallarından geçer (debate dokunulmaz bir yol değildir).
+- **Sonuç:** oybirliği → `CONSENSUS`. Turlar bitince oybirliği yoksa: `majority` ise salt çoğunluk → `MAJORITY`;
+  sonra varsa `adjudicator` → `ADJUDICATED`; hâlâ çözülmediyse **insana yükseltilir** (`ESCALATED`, `HUMAN_REQUIRED`;
+  insan tüm tartışma dökümünü görür ve imzalı kararı verir). Uzlaşma **tavsiye niteliğindedir, yetki vermez**.
+- Uzlaşılan pozisyon `passOn` içindeyse düğüm geçer; dışındaysa **başarısız** olur (anlamsal sonuç, fallback yok).
+  Çıktı, tüm görüşleri ve `snapshotHash`'i içeren bir döküm (transcript) artifact'ıdır.
+- Katılımcılar (ve adjudicator) bağımsız grup olmalıdır; aksi halde workflow yüklenmez (gerekçeli muafiyet
+  mümkün). Katılımcı rollerinin kendi `output`'u olmamalıdır (sözleşmeyi debate belirler).
+- Demo: `examples/workflows/design-debate.yaml`.
+
 ## Çalışma alanı ve yan etkili düğümler (`COMMAND`)
 
 Kod değişikliği ve test koşturma `COMMAND` düğümleriyle yapılır; hepsi **izole bir git worktree'sinde** çalışır,
@@ -302,7 +333,7 @@ Demo: `examples/workflows/plan-human-gate.yaml`.
 
 ## Bilinen sınırlar (sonraki adımlar)
 
-- `LOOP` ve `DEBATE` düğümleri yok; paralellik yalnızca `PARALLEL` kapsamında ve tek süreç içindedir.
+- `LOOP` düğümü yok; paralellik yalnızca `PARALLEL` kapsamında (ve debate turlarında) ve tek süreç içindedir.
 - `quota-aware-failover` (kalıcı fallback durumu / `ASK_BEFORE_RETURN` politikaları) henüz bağlı değil; geri dönüş devre kesicinin yarı-açık denemesiyle otomatiktir.
 - `resume` yalnızca HUMAN kararı sonrası devamı kapsar; çökme sonrası düğüm-içi kurtarma (replay) yok.
 - Lineage/replay entegrasyonu yok; artifact hash'leri telemetride tutulur.

@@ -42,6 +42,23 @@ export interface ParallelSpec {
   readonly maxConcurrency: number;
 }
 
+export type DebateStrategy = 'unanimous' | 'majority';
+
+export interface DebateSpec {
+  readonly participants: readonly string[];
+  readonly options: readonly string[];
+  /** Positions that let the workflow continue; any other agreed position fails the node. */
+  readonly passOn: readonly string[];
+  readonly maxRounds: number;
+  readonly strategy: DebateStrategy;
+  /** Optional independent role that decides when the bounded debate stays unresolved. */
+  readonly adjudicator?: string;
+  readonly question: string;
+}
+
+export const MAX_DEBATE_PARTICIPANTS = 4;
+export const MAX_DEBATE_ROUNDS = 3;
+
 export type RiskTier = 'NORMAL' | 'HIGH' | 'CRITICAL';
 
 export interface RoleSpec {
@@ -86,6 +103,7 @@ export interface RunnableWorkflowSpec {
   readonly parallel: Readonly<Record<string, ParallelSpec>>;
   readonly budget: BudgetSpec;
   readonly commands: Readonly<Record<string, CommandAction>>;
+  readonly debates: Readonly<Record<string, DebateSpec>>;
   readonly independence: IndependenceSpec;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
   readonly bindings: Readonly<Record<string, BindingSpec>>;
@@ -115,12 +133,14 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
   const gates: Record<string, GateSpec> = {};
   const parallel: Record<string, ParallelSpec> = {};
   const commands: Record<string, CommandAction> = {};
+  const debateNodes: Record<string, unknown> = {};
   const nodes = nodesRaw.map((entry, index) => {
     const node = asRecord(entry, `nodes[${index}]`);
     const id = asString(node.id, `nodes[${index}].id`);
     const kind = asString(node.kind, `nodes[${id}].kind`) as WorkflowNodeKind;
     if (node.gate !== undefined) gates[id] = parseGate(node.gate, id);
     if (kind === 'COMMAND') commands[id] = parseCommand(node.command, id);
+    if (kind === 'DEBATE') debateNodes[id] = node.debate;
     if (kind === 'PARALLEL') {
       const maxConcurrency = Number(node.maxConcurrency ?? DEFAULT_PARALLEL_CONCURRENCY);
       if (
@@ -303,7 +323,11 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     }
   }
 
+  const debates: Record<string, DebateSpec> = {};
+  for (const [id, raw] of Object.entries(debateNodes)) debates[id] = parseDebate(raw, id, roles);
+
   const independence = parseIndependence(doc.independence);
+  if (independence.enforce) checkDebateIndependence(debates, roles, bindings);
   if (independence.enforce) checkReviewerIndependence(nodes, edges, roles, bindings);
 
   const classification = String(doc.classification ?? 'INTERNAL');
@@ -343,6 +367,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     parallel,
     budget,
     commands,
+    debates,
     independence,
     providers,
     bindings,
@@ -438,6 +463,111 @@ function checkReviewerIndependence(
           `reviewer node ${reviewer.id} is not independent from producer node ${id} (shared group "${shared}"): ` +
             'use a different model/provider, set distinct independenceGroup values, or waive with independence.reason',
         );
+      }
+    }
+  }
+}
+
+const OPTION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
+const ROLE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{2,63}$/;
+
+function parseDebate(
+  raw: unknown,
+  nodeId: string,
+  roles: Readonly<Record<string, RoleSpec>>,
+): DebateSpec {
+  if (raw === undefined) throw new Error(`DEBATE node ${nodeId} requires a debate spec`);
+  const debate = asRecord(raw, `nodes[${nodeId}].debate`);
+  const label = `nodes[${nodeId}].debate`;
+  const participants = asArray(debate.participants, `${label}.participants`).map((entry, index) =>
+    asString(entry, `${label}.participants[${index}]`),
+  );
+  if (participants.length < 2 || participants.length > MAX_DEBATE_PARTICIPANTS) {
+    throw new Error(`${label}.participants needs 2-${MAX_DEBATE_PARTICIPANTS} roles`);
+  }
+  if (new Set(participants).size !== participants.length) {
+    throw new Error(`${label}.participants must be distinct roles`);
+  }
+  const options = asArray(debate.options, `${label}.options`).map((entry, index) =>
+    asString(entry, `${label}.options[${index}]`),
+  );
+  if (options.length < 2 || options.length > 6 || new Set(options).size !== options.length) {
+    throw new Error(`${label}.options needs 2-6 distinct positions`);
+  }
+  for (const option of options) {
+    if (!OPTION_ID.test(option))
+      throw new Error(`${label}.options "${option}" is not a safe identifier`);
+  }
+  const passOn =
+    debate.passOn === undefined
+      ? [options[0] as string]
+      : asArray(debate.passOn, `${label}.passOn`).map((entry, index) =>
+          asString(entry, `${label}.passOn[${index}]`),
+        );
+  if (passOn.length === 0 || passOn.some((position) => !options.includes(position))) {
+    throw new Error(`${label}.passOn must be a non-empty subset of options`);
+  }
+  const maxRounds = Number(debate.maxRounds ?? 2);
+  if (!Number.isInteger(maxRounds) || maxRounds < 1 || maxRounds > MAX_DEBATE_ROUNDS) {
+    throw new Error(`${label}.maxRounds must be an integer between 1 and ${MAX_DEBATE_ROUNDS}`);
+  }
+  const strategy = String(debate.strategy ?? 'unanimous');
+  if (strategy !== 'unanimous' && strategy !== 'majority') {
+    throw new Error(`${label}.strategy must be unanimous or majority`);
+  }
+  const adjudicator =
+    debate.adjudicator === undefined
+      ? undefined
+      : asString(debate.adjudicator, `${label}.adjudicator`);
+  for (const name of [...participants, ...(adjudicator ? [adjudicator] : [])]) {
+    if (!roles[name]) throw new Error(`${label} references unknown role ${name}`);
+    if (!ROLE_ID.test(name))
+      throw new Error(`${label} role "${name}" must be a safe identifier (3-64 chars)`);
+    if (roles[name]?.output !== undefined) {
+      throw new Error(
+        `${label} role ${name} must not declare its own output (the debate sets the contract)`,
+      );
+    }
+  }
+  if (adjudicator && participants.includes(adjudicator)) {
+    throw new Error(`${label}.adjudicator must not also be a participant`);
+  }
+  const question =
+    debate.question === undefined
+      ? 'Choose the best position for the task and justify it.'
+      : asString(debate.question, `${label}.question`);
+  if (question.length > 500) throw new Error(`${label}.question is too long`);
+  return {
+    participants,
+    options,
+    passOn,
+    maxRounds,
+    strategy,
+    ...(adjudicator ? { adjudicator } : {}),
+    question,
+  };
+}
+
+/** Debate participants (and the adjudicator) must not share an independence group. */
+function checkDebateIndependence(
+  debates: Readonly<Record<string, DebateSpec>>,
+  roles: Readonly<Record<string, RoleSpec>>,
+  bindings: Readonly<Record<string, BindingSpec>>,
+): void {
+  for (const [nodeId, debate] of Object.entries(debates)) {
+    const members = [...debate.participants, ...(debate.adjudicator ? [debate.adjudicator] : [])];
+    for (const [index, first] of members.entries()) {
+      const firstGroups = new Set(groupsOf(roles[first] as RoleSpec, bindings));
+      for (const second of members.slice(index + 1)) {
+        const shared = groupsOf(roles[second] as RoleSpec, bindings).find((group) =>
+          firstGroups.has(group),
+        );
+        if (shared !== undefined) {
+          throw new Error(
+            `DEBATE node ${nodeId}: roles ${first} and ${second} are not independent (shared group "${shared}"); ` +
+              'a debate needs different models/providers, or waive with independence.reason',
+          );
+        }
       }
     }
   }
