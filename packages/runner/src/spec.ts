@@ -233,7 +233,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     };
   }
 
-  const budget = parseBudget(doc.budget, roles, bindings);
+  const budget = parseBudget(doc.budget, roles, bindings, providers);
 
   for (const node of nodes) {
     if (node.kind === 'MODEL') {
@@ -528,11 +528,13 @@ function parseBudget(
   raw: unknown,
   roles: Readonly<Record<string, RoleSpec>>,
   bindings: Readonly<Record<string, BindingSpec>>,
+  providers: Readonly<Record<string, ProviderSpec>>,
 ): BudgetSpec {
   const budget = asRecord(raw ?? {}, 'budget');
   for (const key of Object.keys(budget)) {
-    if (!['run', 'roles', 'warnAt'].includes(key))
+    if (!['run', 'roles', 'providers', 'warnAt'].includes(key)) {
       throw new Error(`budget has unknown key "${key}"`);
+    }
   }
   const warnAt = Number(budget.warnAt ?? DEFAULT_WARN_AT);
   if (!Number.isFinite(warnAt) || warnAt <= 0 || warnAt > 1) {
@@ -543,6 +545,14 @@ function parseBudget(
   for (const [name, value] of Object.entries(asRecord(budget.roles ?? {}, 'budget.roles'))) {
     if (!roles[name]) throw new Error(`budget.roles references unknown role ${name}`);
     roleLimits[name] = parseLimits(value, `budget.roles.${name}`, false);
+  }
+
+  const providerLimits: Record<string, BudgetLimits> = {};
+  for (const [name, value] of Object.entries(
+    asRecord(budget.providers ?? {}, 'budget.providers'),
+  )) {
+    if (!providers[name]) throw new Error(`budget.providers references unknown provider ${name}`);
+    providerLimits[name] = parseLimits(value, `budget.providers.${name}`, false);
   }
 
   // Unknown price + a cost limit = unknown spend: refuse to load instead of guessing (fail-closed).
@@ -565,7 +575,21 @@ function parseBudget(
       throw new Error(`budget.roles.${name}.maxCostUsd requires pricing for role ${name}`);
     }
   }
-  return { ...(run ? { run } : {}), roles: roleLimits, warnAt };
+  for (const [name, limits] of Object.entries(providerLimits)) {
+    if (limits.maxCostUsd === undefined) continue;
+    const through = Object.values(bindings).filter((binding) => binding.provider === name);
+    if (through.length === 0 || through.some((binding) => binding.pricing === undefined)) {
+      throw new Error(
+        `budget.providers.${name}.maxCostUsd requires every binding on provider ${name} to declare pricing`,
+      );
+    }
+  }
+  return {
+    ...(run ? { run } : {}),
+    roles: roleLimits,
+    ...(Object.keys(providerLimits).length > 0 ? { providers: providerLimits } : {}),
+    warnAt,
+  };
 }
 
 function parseMockVerdict(value: unknown, provider: string): VerdictValue {

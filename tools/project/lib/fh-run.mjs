@@ -31,6 +31,7 @@ import {
   approverHome,
   loadKey,
   loadTrust,
+  obtainEgressGrant,
   promptPassphrase,
   trustedDecisionVerifier,
 } from './fh-approver.mjs';
@@ -50,7 +51,7 @@ options:
   --db <path>                         default: .freehighlander/runtime/freehighlander.sqlite
   --repo <path>                       git repository COMMAND nodes work on (default: this repository)
   --commands <file>                   operator command registry (default: .freehighlander/commands.yaml)
-  --allow-remote-egress               operator approval for INTERNAL data leaving this machine
+  --allow-remote-egress --by <approver>  signed operator override (asks your passphrase) for INTERNAL data leaving this machine
   --json                              print the full result as JSON
 
 env:
@@ -72,7 +73,7 @@ export function parseFhRunArgs(argv) {
     } else if (arg === '--allow-remote-egress') {
       options.allowRemoteEgress = true;
     } else if (
-      ['--task', '--provider', '--base-url', '--db', '--repo', '--commands'].includes(arg)
+      ['--task', '--provider', '--base-url', '--db', '--repo', '--commands', '--by'].includes(arg)
     ) {
       const value = argv[(index += 1)];
       if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
@@ -90,6 +91,9 @@ export function parseFhRunArgs(argv) {
   }
   if (options.provider === 'openai-compatible' && !options.baseUrl) {
     throw new Error('--base-url is required for the openai-compatible provider');
+  }
+  if (options.allowRemoteEgress && !options.by) {
+    throw new Error('--allow-remote-egress requires --by <approver id> (a signed override)');
   }
   return { ...options, file: positional[0] };
 }
@@ -180,6 +184,9 @@ function parseSubcommand(argv) {
     }
   }
   if (command === 'decide' && !parsed.node) throw new Error('--node is required for decide');
+  if (command === 'resume' && parsed.allowRemoteEgress && !parsed.by) {
+    throw new Error('--allow-remote-egress requires --by <approver id> (a signed override)');
+  }
   if (command === 'resume' && parsed.provider === 'openai-compatible' && !parsed.baseUrl) {
     throw new Error('--base-url is required for the openai-compatible provider');
   }
@@ -196,7 +203,14 @@ export async function loadWorkflowFile(file) {
   return parseRunnableWorkflow(file.endsWith('.json') ? JSON.parse(text) : parseYaml(text));
 }
 
-export async function executeFhRun({ parsed, root, env = process.env, now, signal }) {
+export async function executeFhRun({
+  parsed,
+  root,
+  env = process.env,
+  now,
+  signal,
+  readPassphrase = promptPassphrase,
+}) {
   const spec = await loadWorkflowFile(path.resolve(root, parsed.file));
   const dataPolicy = parseDataPolicyYaml(
     await readFile(path.join(root, '.freehighlander', 'data-policy.yaml'), 'utf8'),
@@ -218,6 +232,16 @@ export async function executeFhRun({ parsed, root, env = process.env, now, signa
 
   const providers = buildNamedProviders(spec.providers, env);
   const workspace = await workspaceFor({ spec, parsed, root, env });
+  const egressGrant = parsed.allowRemoteEgress
+    ? await obtainEgressGrant({
+        by: parsed.by,
+        root,
+        env,
+        readPassphrase,
+        workflowHash: spec.workflow.workflowHash,
+        classification: spec.classification,
+      })
+    : undefined;
   const circuitStore = await openFileCircuitStore(circuitsFile(root));
 
   const eventsFile = path.join(runtimeDir, 'events.jsonl');
@@ -231,7 +255,7 @@ export async function executeFhRun({ parsed, root, env = process.env, now, signa
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
     remote,
-    policyApproved: parsed.allowRemoteEgress === true,
+    ...(egressGrant ? { policyApproved: true, egressGrant } : {}),
     artifactDir: path.join(runtimeDir, 'artifacts'),
     ...(signal ? { signal } : {}),
     ...(now ? { now } : {}),
@@ -383,11 +407,27 @@ export function formatDecideSummary(outcome, parsed) {
   ].join('\n');
 }
 
-export async function executeFhResume({ parsed, root, env = process.env, signal }) {
+export async function executeFhResume({
+  parsed,
+  root,
+  env = process.env,
+  signal,
+  readPassphrase = promptPassphrase,
+}) {
   const state = await readRunState(runsDirectory(root), parsed.runId);
   const { spec, dataPolicy } = await loadContext(root, state);
   const providers = buildNamedProviders(spec.providers, env);
   const workspace = await workspaceFor({ spec, parsed, root, env });
+  const egressGrant = parsed.allowRemoteEgress
+    ? await obtainEgressGrant({
+        by: parsed.by,
+        root,
+        env,
+        readPassphrase,
+        workflowHash: spec.workflow.workflowHash,
+        classification: spec.classification,
+      })
+    : undefined;
   const runtimeDir = path.join(root, '.freehighlander', 'runtime');
 
   let provider = new MockProviderAdapter();
@@ -412,7 +452,7 @@ export async function executeFhResume({ parsed, root, env = process.env, signal 
     sink: new JsonlFileEventSink(eventsFile),
     dataPolicy,
     remote,
-    policyApproved: parsed.allowRemoteEgress === true,
+    ...(egressGrant ? { policyApproved: true, egressGrant } : {}),
     artifactDir: path.join(runtimeDir, 'artifacts'),
     ...(signal ? { signal } : {}),
     verifyDecision: trustedDecisionVerifier(await loadTrust(root)),

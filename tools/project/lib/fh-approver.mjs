@@ -6,7 +6,10 @@ import path from 'node:path';
 
 import {
   createApproverKey,
+  createRevocation,
   createTrustEntry,
+  signOverrideGrant,
+  verifyOverrideGrant,
   requireApproverId,
   trustedDecisionVerifier,
   unlockApproverKey,
@@ -15,6 +18,7 @@ import {
 } from '../../../packages/runner/dist/index.js';
 
 export const APPROVER_USAGE = `usage: fh approver init --id <name> [--sponsor <existing approver id>]
+       fh approver revoke --id <name> --by <approver id>
        fh approver list
 
 Approvers sign human decisions. The private key is encrypted with a passphrase you type
@@ -38,18 +42,24 @@ export function parseApproverArgs(argv) {
     if (rest.length > 0) throw new Error(`unexpected arguments\n${APPROVER_USAGE}`);
     return { command };
   }
-  if (command !== 'init') throw new Error(`unknown approver command\n${APPROVER_USAGE}`);
+  if (command !== 'init' && command !== 'revoke') {
+    throw new Error(`unknown approver command\n${APPROVER_USAGE}`);
+  }
   const parsed = { command };
+  const allowed = command === 'init' ? ['--id', '--sponsor'] : ['--id', '--by'];
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
-    if (arg !== '--id' && arg !== '--sponsor')
-      throw new Error(`unknown option ${arg}\n${APPROVER_USAGE}`);
+    if (!allowed.includes(arg)) throw new Error(`unknown option ${arg}\n${APPROVER_USAGE}`);
     const value = rest[(index += 1)];
     if (value === undefined || value.startsWith('--')) throw new Error(`${arg} requires a value`);
     parsed[arg.slice(2)] = value;
   }
   if (!parsed.id) throw new Error(`--id is required\n${APPROVER_USAGE}`);
   requireApproverId(parsed.id);
+  if (command === 'revoke') {
+    if (!parsed.by) throw new Error(`--by <approver id> is required\n${APPROVER_USAGE}`);
+    requireApproverId(parsed.by);
+  }
   return parsed;
 }
 
@@ -92,6 +102,7 @@ export async function loadTrust(root) {
     // Fail closed: nothing is trusted until the root matches the reviewed, committed one.
     return {
       trusted: new Map(),
+      revoked: verification.revoked,
       errors: [
         ...verification.errors,
         `trust root differs from git HEAD (expected approver "${pinned.id}"): restore .freehighlander/approvers.json or review and commit the change`,
@@ -189,6 +200,79 @@ export async function executeApproverInit({
   };
 }
 
+/** Revokes an approver (never the root): signed by a trusted approver's passphrase-protected key. */
+export async function executeApproverRevoke({
+  parsed,
+  root,
+  env = process.env,
+  readPassphrase = promptPassphrase,
+}) {
+  const store = await readTrustStore(root);
+  const trust = verifyTrustStore(store);
+  if (trust.errors.length > 0) {
+    throw new Error(`trust store has invalid entries; fix it first: ${trust.errors.join('; ')}`);
+  }
+  if (!trust.trusted.has(parsed.id)) throw new Error(`approver ${parsed.id} is not trusted`);
+  if (store.approvers[0]?.id === parsed.id) throw new Error('the root approver cannot be revoked');
+  if (!trust.trusted.has(parsed.by))
+    throw new Error(`revoking approver ${parsed.by} is not trusted`);
+  const privateKey = await loadKey(
+    approverHome(env),
+    parsed.by,
+    readPassphrase,
+    'Passphrase for approver',
+  );
+  const revocation = createRevocation(parsed.id, { id: parsed.by, privateKey });
+  const next = { ...store, revocations: [...(store.revocations ?? []), revocation] };
+  const temporary = `${trustFile(root)}.${process.pid}.tmp`;
+  await writeFile(temporary, `${JSON.stringify(next, null, 2)}\n`, 'utf8');
+  await rename(temporary, trustFile(root));
+  return { id: parsed.id, revokedBy: parsed.by, trustFile: trustFile(root) };
+}
+
+/**
+ * A human-signed, short-lived, workflow-bound grant to let INTERNAL data leave the machine. A bare CLI
+ * flag is not enough: the approver's passphrase must be typed on an interactive terminal right now.
+ */
+export async function obtainEgressGrant({
+  by,
+  root,
+  env = process.env,
+  readPassphrase = promptPassphrase,
+  workflowHash,
+  classification,
+  now = new Date(),
+  ttlMs = 15 * 60_000,
+}) {
+  if (!by) throw new Error('--allow-remote-egress requires --by <approver id> (a signed override)');
+  const trust = await loadTrust(root);
+  if (!trust.trusted.has(by))
+    throw new Error(`approver ${by} is not trusted (see: fh approver list)`);
+  const privateKey = await loadKey(
+    approverHome(env),
+    by,
+    readPassphrase,
+    'Passphrase to authorize remote egress for approver',
+  );
+  const grant = signOverrideGrant(privateKey, {
+    kind: 'EGRESS',
+    workflowHash,
+    classification,
+    approverId: by,
+    signedAt: now.toISOString(),
+    expiresAt: new Date(now.getTime() + ttlMs).toISOString(),
+  });
+  const verification = verifyOverrideGrant(trust.trusted, grant, {
+    kind: 'EGRESS',
+    workflowHash,
+    classification,
+    now,
+  });
+  if (!verification.ok)
+    throw new Error(`egress override failed verification: ${verification.reason}`);
+  return { approverId: grant.approverId, signedAt: grant.signedAt, expiresAt: grant.expiresAt };
+}
+
 export async function executeApproverList({ root }) {
   const store = await readTrustStore(root);
   const trust = verifyTrustStore(store);
@@ -198,6 +282,7 @@ export async function executeApproverList({ root }) {
       addedBy: entry.addedBy,
       fingerprint: fingerprintOf(entry.publicKey),
       trusted: trust.trusted.has(entry.id),
+      revoked: trust.revoked.includes(entry.id),
     })),
     errors: trust.errors,
   };
@@ -211,12 +296,16 @@ export function formatApproverInit(result) {
   ].join('\n');
 }
 
+export function formatApproverRevoke(result) {
+  return `approver ${result.id} revoked by ${result.revokedBy}; their decisions are no longer accepted\ncommit ${result.trustFile} so the revocation is reviewed and pinned`;
+}
+
 export function formatApproverList({ approvers, errors }) {
   const lines =
     approvers.length === 0 ? ['no approvers configured (run: fh approver init --id <name>)'] : [];
   for (const entry of approvers) {
     lines.push(
-      `${entry.id.padEnd(20)} ${entry.trusted ? 'TRUSTED  ' : 'UNTRUSTED'} ${entry.fingerprint}  ${entry.addedBy ? `sponsor=${entry.addedBy}` : 'root'}`,
+      `${entry.id.padEnd(20)} ${entry.revoked ? 'REVOKED  ' : entry.trusted ? 'TRUSTED  ' : 'UNTRUSTED'} ${entry.fingerprint}  ${entry.addedBy ? `sponsor=${entry.addedBy}` : 'root'}`,
     );
   }
   for (const error of errors) lines.push(`error: ${error}`);

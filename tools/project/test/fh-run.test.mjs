@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -39,7 +39,15 @@ async function bootstrapApprover(root, home, id = 'tester') {
 const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 
 test('argument parsing validates required inputs', () => {
-  const parsed = parseFhRunArgs(['wf.yaml', '--task', 'x', '--json', '--allow-remote-egress']);
+  const parsed = parseFhRunArgs([
+    'wf.yaml',
+    '--task',
+    'x',
+    '--json',
+    '--allow-remote-egress',
+    '--by',
+    'me',
+  ]);
   assert.equal(parsed.file, 'wf.yaml');
   assert.equal(parsed.provider, 'mock');
   assert.equal(parsed.json, true);
@@ -47,6 +55,14 @@ test('argument parsing validates required inputs', () => {
   assert.throws(() => parseFhRunArgs(['--task', 'x']), /workflow file is required/);
   assert.throws(() => parseFhRunArgs(['wf.yaml']), /--task is required/);
   assert.throws(() => parseFhRunArgs(['wf.yaml', '--task']), /requires a value/);
+  assert.throws(
+    () => parseFhRunArgs(['wf.yaml', '--task', 'x', '--allow-remote-egress']),
+    /requires --by <approver id>/,
+  );
+  assert.throws(
+    () => parseFhRunArgs(['resume', 'abcdefgh-1', '--allow-remote-egress']),
+    /requires --by <approver id>/,
+  );
   assert.throws(() => parseFhRunArgs(['wf.yaml', '--task', 'x', '--bogus']), /unknown option/);
   assert.throws(() => parseFhRunArgs(['wf.yaml', '--task', 'x', '--provider', 'z']), /mock or/);
   assert.throws(
@@ -266,7 +282,14 @@ test('decide/resume argument parsing', () => {
     () => parseFhRunArgs(['resume', 'abcdefgh-1', '--provider', 'openai-compatible']),
     /--base-url/,
   );
-  const ok = parseFhRunArgs(['resume', 'abcdefgh-1', '--allow-remote-egress', '--json']);
+  const ok = parseFhRunArgs([
+    'resume',
+    'abcdefgh-1',
+    '--allow-remote-egress',
+    '--by',
+    'me',
+    '--json',
+  ]);
   assert.equal(ok.command, 'resume');
   assert.equal(ok.allowRemoteEgress, true);
   assert.equal(parseFhRunArgs(['decide', 'abcdefgh-1', '--node', 'n', '--deny']).decision, 'DENY');
@@ -740,6 +763,172 @@ test('the committed trust root is pinned: replacing the root with a new self-sig
     // a deleted store with a committed root also trusts nobody
     await remove(trustFile(root));
     assert.equal((await loadTrust(root)).trusted.size, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('remote egress needs a signed override: bare flag, wrong passphrase and untrusted approvers fail closed', async () => {
+  const {
+    executeApproverRevoke,
+    executeApproverList,
+    formatApproverList,
+    parseApproverArgs: parseApprover,
+  } = await import('../lib/fh-approver.mjs');
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-run-egress-'));
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    await cp(
+      path.join(repo, '.freehighlander', 'data-policy.yaml'),
+      path.join(root, '.freehighlander', 'data-policy.yaml'),
+    );
+    const home = path.join(root, 'approver-home');
+    const env = { FH_APPROVER_HOME: home, FH_PROVIDER_API_KEY: 'test-key' };
+    await bootstrapApprover(root, home, 'alice');
+    const workflow = path.join(root, 'remote.yaml');
+    await writeFile(
+      workflow,
+      `id: remote-flow
+version: 1.0.0
+classification: INTERNAL
+providers:
+  hosted: { type: anthropic, baseUrl: "http://127.0.0.1:9" }
+roles:
+  planner: { bindings: [plan-hosted], instructions: Plan. }
+bindings:
+  plan-hosted: { provider: hosted, model: m }
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+edges: []
+`,
+    );
+    // the loopback endpoint counts as local, so use mock for the run and a hosted check via obtainEgressGrant directly
+    const { obtainEgressGrant } = await import('../lib/fh-approver.mjs');
+    const common = { root, env, workflowHash: 'a'.repeat(64), classification: 'INTERNAL' };
+
+    await assert.rejects(
+      obtainEgressGrant({ ...common, by: undefined, readPassphrase: async () => PASS }),
+      /requires --by/,
+    );
+    await assert.rejects(
+      obtainEgressGrant({ ...common, by: 'mallory', readPassphrase: async () => PASS }),
+      /not trusted/,
+    );
+    await assert.rejects(
+      obtainEgressGrant({
+        ...common,
+        by: 'alice',
+        readPassphrase: async () => 'wrong passphrase!!',
+      }),
+      /incorrect passphrase/,
+    );
+    const grant = await obtainEgressGrant({
+      ...common,
+      by: 'alice',
+      readPassphrase: async () => PASS,
+      now: new Date('2026-12-10T10:00:00.000Z'),
+    });
+    assert.deepEqual(grant, {
+      approverId: 'alice',
+      signedAt: '2026-12-10T10:00:00.000Z',
+      expiresAt: '2026-12-10T10:15:00.000Z',
+    });
+
+    // end to end: the run records the grant and a remote provider is only usable with it
+    const parsed = parseFhRunArgs([
+      workflow,
+      '--task',
+      't',
+      '--allow-remote-egress',
+      '--by',
+      'alice',
+    ]);
+    const { executeFhRun: run } = await import('../lib/fh-run.mjs');
+    await assert.rejects(
+      run({ parsed, root, env, readPassphrase: async () => 'nope nope nope nope' }),
+      /incorrect passphrase/,
+    );
+    const sinkRun = await run({ parsed, root, env, readPassphrase: async () => PASS });
+    const events = (await readFile(sinkRun.eventsFile, 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => JSON.parse(line));
+    const started = events.filter((e) => e.type === 'run.started').at(-1);
+    assert.equal(started.payload.egressGrant.approverId, 'alice');
+
+    // revocation: bob (sponsored by alice) is revoked by alice; alice (root) cannot be revoked
+    const queue = [PASS, 'bobs long passphrase', 'bobs long passphrase'];
+    await executeApproverInit({
+      parsed: parseApprover(['init', '--id', 'bob', '--sponsor', 'alice']),
+      root,
+      env,
+      readPassphrase: async () => queue.shift(),
+    });
+    await assert.rejects(
+      executeApproverRevoke({
+        parsed: parseApprover(['revoke', '--id', 'alice', '--by', 'bob']),
+        root,
+        env,
+        readPassphrase: async () => 'bobs long passphrase',
+      }),
+      /root approver cannot be revoked/,
+    );
+    await assert.rejects(
+      executeApproverRevoke({
+        parsed: parseApprover(['revoke', '--id', 'ghost', '--by', 'alice']),
+        root,
+        env,
+        readPassphrase: async () => PASS,
+      }),
+      /not trusted/,
+    );
+    await assert.rejects(
+      executeApproverRevoke({
+        parsed: parseApprover(['revoke', '--id', 'bob', '--by', 'ghost']),
+        root,
+        env,
+        readPassphrase: async () => PASS,
+      }),
+      /not trusted/,
+    );
+    await assert.rejects(
+      executeApproverRevoke({
+        parsed: parseApprover(['revoke', '--id', 'bob', '--by', 'alice']),
+        root,
+        env,
+        readPassphrase: async () => 'wrong passphrase!!',
+      }),
+      /incorrect passphrase/,
+    );
+    await executeApproverRevoke({
+      parsed: parseApprover(['revoke', '--id', 'bob', '--by', 'alice']),
+      root,
+      env,
+      readPassphrase: async () => PASS,
+    });
+    const listed = await executeApproverList({ root });
+    assert.deepEqual(
+      listed.approvers.map((a) => [a.id, a.revoked, a.trusted]),
+      [
+        ['alice', false, true],
+        ['bob', true, false],
+      ],
+    );
+    assert.match(formatApproverList(listed), /bob\s+REVOKED/);
+    await assert.rejects(
+      obtainEgressGrant({
+        ...common,
+        by: 'bob',
+        readPassphrase: async () => 'bobs long passphrase',
+      }),
+      /not trusted/,
+    );
+    assert.throws(() => parseApprover(['revoke', '--id', 'bob']), /--by <approver id> is required/);
+    assert.throws(
+      () => parseApprover(['revoke', '--id', 'bob', '--sponsor', 'x']),
+      /unknown option/,
+    );
+    assert.equal(parseApprover(['revoke', '--id', 'bob', '--by', 'alice']).by, 'alice');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -8,7 +8,7 @@
 #   5. npm run fh -- run examples/workflows/pilot-multi-model.yaml --repo <your repo> --task "<what to build>"
 #
 # Adjust model names to the ones you actually have access to. INTERNAL data may leave your machine
-# for the hosted providers only with --allow-remote-egress; SECRET data never leaves.
+# for the hosted providers only with a signed override (--allow-remote-egress --by <you>); SECRET data never leaves.
 id: pilot-multi-model
 version: 1.0.0
 classification: INTERNAL
