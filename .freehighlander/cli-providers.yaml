@@ -1,0 +1,20 @@
+# Operator-owned registry of subscription CLIs usable as model providers (no API key: the tool's own
+# login in $HOME is used). Workflows reference an entry with `type: cli` + `cli: <id>`; they cannot
+# choose executables, flags or environment. Calls run in an empty scratch directory with only the
+# listed env keys, and the prompt is sent over stdin.
+schema_version: 1
+providers:
+  codex:
+    executable: codex
+    args: [exec, --sandbox, read-only, --skip-git-repo-check, --ephemeral, --color, never]
+    model_flag: --model
+    output_file_flag: -o
+    trailing_args: ['-']
+    env: [PATH, HOME, CODEX_HOME]
+    locality: REMOTE
+  claude-code:
+    executable: claude
+    args: [-p, --no-session-persistence]
+    model_flag: --model
+    env: [PATH, HOME]
+    locality: REMOTE

@@ -1,0 +1,29 @@
+# Subscription CLIs as providers: no API keys, the installed tools' own logins are used.
+# Entries live in the operator registry .freehighlander/cli-providers.yaml (type: cli, cli: <id>).
+# Mix freely with API/Ollama providers (type: openai-compatible / anthropic / gemini) per role.
+# Real two-vendor pair on subscription logins: Codex plans, Claude Code reviews (independent vendors).
+#
+#   npm run fh -- run examples/workflows/subscription-duo.yaml --task "Plan a CLI that renames files by date"
+id: subscription-duo
+version: 1.0.0
+classification: PUBLIC
+
+providers:
+  codex-sub: { type: cli, cli: codex }
+  claude-sub: { type: cli, cli: claude-code }
+
+bindings:
+  planner-codex: { provider: codex-sub, model: default }
+  reviewer-b: { provider: claude-sub, model: default }
+
+roles:
+  planner: { bindings: [planner-codex], instructions: Write a short numbered plan (max 6 steps). }
+  reviewer:
+    { bindings: [reviewer-b], instructions: Review the plan for gaps., output: { type: verdict } }
+
+nodes:
+  - { id: plan, kind: MODEL, role: planner }
+  - { id: review, kind: MODEL, role: reviewer }
+
+edges:
+  - { from: plan, to: review }

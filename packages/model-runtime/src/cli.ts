@@ -1,0 +1,190 @@
+import { spawn } from 'node:child_process';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+
+import { measureMonotonicDuration } from './monotonic-timing.js';
+import type {
+  ProviderAdapter,
+  ProviderCapability,
+  ProviderFailureKind,
+  ProviderHealth,
+  ProviderRequest,
+  ProviderResponse,
+} from './index.js';
+
+export interface CliProviderOptions {
+  /** Bare executable name resolved through PATH (no path separators, no shell). */
+  readonly executable: string;
+  /** Fixed arguments placed before the model flag. */
+  readonly args?: readonly string[];
+  /** Flag that carries the model id (e.g. --model); omitted when the tool has no such flag. */
+  readonly modelFlag?: string;
+  /** Flag that receives a file path the tool writes its final answer to (e.g. codex -o). */
+  readonly outputFileFlag?: string;
+  /** Arguments appended after everything else (e.g. `-` for stdin). */
+  readonly trailingArgs?: readonly string[];
+  /** Environment: only these keys are copied from `env` (login state lives in HOME). */
+  readonly envAllowlist?: readonly string[];
+  readonly env?: Readonly<Record<string, string | undefined>>;
+  readonly maxOutputBytes?: number;
+}
+
+export class CliProviderInvocationError extends Error {
+  constructor(
+    message: string,
+    readonly kind: ProviderFailureKind,
+  ) {
+    super(message);
+    this.name = 'CliProviderInvocationError';
+  }
+}
+
+const EXECUTABLE = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * Runs an installed, subscription-authenticated CLI (Codex, Claude Code, …) as a model provider.
+ * The prompt goes over stdin, never argv; the tool runs in an empty scratch directory with a minimal
+ * environment, so a provider call can neither see the repository nor receive harness secrets.
+ */
+export class CliProviderAdapter implements ProviderAdapter {
+  readonly #options: CliProviderOptions;
+
+  constructor(
+    readonly id: string,
+    options: CliProviderOptions,
+  ) {
+    if (!id.trim()) throw new Error('provider id is required');
+    if (!EXECUTABLE.test(options.executable)) {
+      throw new Error('cli executable must be a bare name (no path, no shell)');
+    }
+    this.#options = options;
+  }
+
+  capabilities(): ReadonlySet<ProviderCapability> {
+    return new Set<ProviderCapability>();
+  }
+
+  async health(): Promise<ProviderHealth> {
+    const found = await this.#run(['--version'], '', 5_000, 64 * 1024).then(
+      (result) => result.code === 0,
+      () => false,
+    );
+    return found
+      ? { available: true }
+      : { available: false, detail: `${this.#options.executable} is not runnable` };
+  }
+
+  async invoke(request: ProviderRequest): Promise<ProviderResponse> {
+    if (!request.input)
+      throw new CliProviderInvocationError('input is required', 'malformed_output');
+    if (!request.model)
+      throw new CliProviderInvocationError('model is required', 'malformed_output');
+    const startedAt = performance.now();
+    const scratch = await mkdtemp(path.join(tmpdir(), 'fh-cli-'));
+    try {
+      const args = [...(this.#options.args ?? [])];
+      if (this.#options.modelFlag && request.model !== 'default') {
+        args.push(this.#options.modelFlag, request.model);
+      }
+      const outFile = path.join(scratch, 'answer.txt');
+      if (this.#options.outputFileFlag) args.push(this.#options.outputFileFlag, outFile);
+      args.push(...(this.#options.trailingArgs ?? []));
+      const result = await this.#run(
+        args,
+        request.input,
+        request.timeoutMs,
+        this.#options.maxOutputBytes ?? 4 * 1024 * 1024,
+        scratch,
+      );
+      if (result.code !== 0) {
+        throw new CliProviderInvocationError(
+          `${this.#options.executable} exited ${result.code}: ${result.stderr.trim().slice(0, 500) || result.stdout.trim().slice(0, 500)}`,
+          classify(`${result.stderr}\n${result.stdout}`),
+        );
+      }
+      const output = (
+        this.#options.outputFileFlag
+          ? await readFile(outFile, 'utf8').catch(() => '')
+          : result.stdout
+      ).trim();
+      if (!output)
+        throw new CliProviderInvocationError('cli produced no output', 'malformed_output');
+      return {
+        output,
+        model: request.model,
+        latencyMs: measureMonotonicDuration(startedAt, performance.now()).durationMs,
+      };
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  }
+
+  async #run(
+    args: readonly string[],
+    stdin: string,
+    timeoutMs: number,
+    maxBytes: number,
+    cwd: string = tmpdir(),
+  ): Promise<{ code: number; stdout: string; stderr: string }> {
+    const source = this.#options.env ?? {};
+    const env: Record<string, string> = {};
+    for (const key of this.#options.envAllowlist ?? ['PATH', 'HOME']) {
+      const value = source[key];
+      if (value !== undefined) env[key] = value;
+    }
+    return new Promise((resolve, reject) => {
+      const child = spawn(this.#options.executable, args, { cwd, env, stdio: 'pipe' });
+      let stdout = '';
+      let stderr = '';
+      let settled = false;
+      const finish = (action: () => void) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        action();
+      };
+      const timer = setTimeout(() => {
+        child.kill('SIGKILL');
+        finish(() =>
+          reject(new CliProviderInvocationError('cli call timed out', 'transport_failure')),
+        );
+      }, timeoutMs);
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString('utf8');
+        if (stdout.length > maxBytes) {
+          child.kill('SIGKILL');
+          finish(() =>
+            reject(new CliProviderInvocationError('cli output too large', 'malformed_output')),
+          );
+        }
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr = (stderr + chunk.toString('utf8')).slice(-8000);
+      });
+      child.on('error', (error) =>
+        finish(() =>
+          reject(
+            new CliProviderInvocationError(
+              `cannot start ${this.#options.executable}: ${error.message}`,
+              'provider_unavailable',
+            ),
+          ),
+        ),
+      );
+      child.on('close', (code) => finish(() => resolve({ code: code ?? 1, stdout, stderr })));
+      child.stdin.on('error', () => undefined);
+      child.stdin.end(stdin);
+    });
+  }
+}
+
+function classify(text: string): ProviderFailureKind {
+  if (
+    /oauth|log ?in|sign ?in|unauthori[sz]ed|not authenticated|session expired|401|403/i.test(text)
+  )
+    return 'auth_unavailable';
+  if (/quota|usage limit|credits?|exhaust/i.test(text)) return 'quota_exhausted';
+  if (/rate.?limit|429|too many requests/i.test(text)) return 'rate_limited';
+  return 'provider_unavailable';
+}

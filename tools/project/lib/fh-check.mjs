@@ -1,3 +1,4 @@
+import { cliProvider, loadCliRegistry } from './fh-cli-providers.mjs';
 import { execFile } from 'node:child_process';
 import { readFile, realpath, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -33,7 +34,8 @@ async function gitHead(repoPath) {
   }
 }
 
-function adapterFor(id, definition, key) {
+function adapterFor(id, definition, key, cliRegistry, env) {
+  if (definition.type === 'cli') return cliProvider(id, definition, cliRegistry, env).adapter;
   const options = { apiKey: key, ...(definition.baseUrl ? { baseUrl: definition.baseUrl } : {}) };
   if (definition.type === 'anthropic') return new AnthropicProviderAdapter(id, options);
   if (definition.type === 'gemini') return new GeminiProviderAdapter(id, options);
@@ -58,16 +60,26 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
   );
 
   // providers: keys, locality, egress verdict, optional health
+  const cliRegistry = await loadCliRegistry(root);
   const providers = [];
   for (const [id, definition] of Object.entries(spec.providers)) {
     const key = providerApiKey(id, env);
     const needsKey = definition.type === 'gemini' || definition.type === 'anthropic';
+    const cliEntry = definition.type === 'cli' ? cliRegistry[definition.cli] : undefined;
+    if (definition.type === 'cli' && !cliEntry) {
+      errors.push(
+        `provider ${id}: cli "${definition.cli}" is not in .freehighlander/cli-providers.yaml`,
+      );
+      continue;
+    }
     const remote =
       definition.type === 'mock'
         ? false
-        : definition.baseUrl
-          ? !isLocalEndpoint(definition.baseUrl)
-          : true;
+        : cliEntry
+          ? cliEntry.locality === 'REMOTE'
+          : definition.baseUrl
+            ? !isLocalEndpoint(definition.baseUrl)
+            : true;
     const egress = evaluateProviderEgress(dataPolicy, {
       classification: spec.classification,
       remote,
@@ -94,7 +106,7 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
     }
     if (health && definition.type !== 'mock' && !(needsKey && !key.value)) {
       try {
-        const result = await adapterFor(id, definition, key.value).health();
+        const result = await adapterFor(id, definition, key.value, cliRegistry, env).health();
         entry.health = result.available
           ? 'ok'
           : `unavailable${result.detail ? ` (${result.detail})` : ''}`;

@@ -22,6 +22,7 @@ import {
   withDecision,
   writeRunState,
 } from '../../../packages/runner/dist/index.js';
+import { cliProvider, loadCliRegistry } from './fh-cli-providers.mjs';
 import { createMemoryPort } from './fh-memory.mjs';
 import {
   createLocalWorkspacePort,
@@ -245,7 +246,7 @@ export async function executeFhRun({
     });
   }
 
-  const providers = buildNamedProviders(spec.providers, env);
+  const providers = buildNamedProviders(spec.providers, env, await loadCliRegistry(root));
   const workspace = await workspaceFor({ spec, parsed, root, env });
   const egressGrant = parsed.allowRemoteEgress
     ? await obtainEgressGrant({
@@ -432,7 +433,7 @@ export async function executeFhResume({
 }) {
   const state = await readRunState(runsDirectory(root), parsed.runId);
   const { spec, dataPolicy } = await loadContext(root, state);
-  const providers = buildNamedProviders(spec.providers, env);
+  const providers = buildNamedProviders(spec.providers, env, await loadCliRegistry(root));
   const workspace = await workspaceFor({ spec, parsed, root, env });
   const egressGrant = parsed.allowRemoteEgress
     ? await obtainEgressGrant({
@@ -494,7 +495,7 @@ export function providerApiKey(id, env = process.env) {
   return { name: specific, value: env[specific] ?? env.FH_PROVIDER_API_KEY };
 }
 
-export function buildNamedProviders(specs, env = process.env) {
+export function buildNamedProviders(specs, env = process.env, cliRegistry = {}) {
   const providers = {};
   for (const [id, definition] of Object.entries(specs)) {
     const key = providerApiKey(id, env);
@@ -508,6 +509,8 @@ export function buildNamedProviders(specs, env = process.env) {
         ),
         remote: false,
       };
+    } else if (definition.type === 'cli') {
+      providers[id] = cliProvider(id, definition, cliRegistry, env);
     } else if (definition.type === 'openai-compatible') {
       const remote = !isLocalEndpoint(definition.baseUrl);
       providers[id] = {

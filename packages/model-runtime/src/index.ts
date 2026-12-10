@@ -171,6 +171,7 @@ export {
 } from './circuit-breaker.js';
 
 export { OpenAiCompatibleProviderAdapter, ProviderInvocationError } from './openai-compatible.js';
+export { CliProviderAdapter, CliProviderInvocationError, type CliProviderOptions } from './cli.js';
 export {
   AnthropicProviderAdapter,
   AnthropicProviderInvocationError,
