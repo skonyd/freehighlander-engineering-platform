@@ -29,6 +29,12 @@ export const DEFAULT_CIRCUIT_BREAKER: CircuitBreakerSpec = {
   openDurationMs: 60_000,
 };
 
+export interface IndependenceSpec {
+  readonly enforce: boolean;
+  /** Required (and recorded in telemetry) when the rule is explicitly waived. */
+  readonly waiverReason?: string;
+}
+
 export const DEFAULT_PARALLEL_CONCURRENCY = 4;
 export const MAX_PARALLEL_CONCURRENCY = 16;
 
@@ -80,6 +86,7 @@ export interface RunnableWorkflowSpec {
   readonly parallel: Readonly<Record<string, ParallelSpec>>;
   readonly budget: BudgetSpec;
   readonly commands: Readonly<Record<string, CommandAction>>;
+  readonly independence: IndependenceSpec;
   readonly providers: Readonly<Record<string, ProviderSpec>>;
   readonly bindings: Readonly<Record<string, BindingSpec>>;
   readonly roles: Readonly<Record<string, RoleSpec>>;
@@ -276,6 +283,9 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     }
   }
 
+  const independence = parseIndependence(doc.independence);
+  if (independence.enforce) checkReviewerIndependence(nodes, edges, roles, bindings);
+
   const classification = String(doc.classification ?? 'INTERNAL');
   if (!classifications.has(classification)) {
     throw new Error(`classification must be one of ${[...classifications].join(', ')}`);
@@ -313,6 +323,7 @@ export function parseRunnableWorkflow(raw: unknown): RunnableWorkflowSpec {
     parallel,
     budget,
     commands,
+    independence,
     providers,
     bindings,
     roles,
@@ -334,6 +345,81 @@ export function evaluateGate(gate: GateSpec, input: string): { passed: boolean; 
       return new RegExp(gate.pattern, 'u').test(input)
         ? { passed: true, reason: 'pattern matched' }
         : { passed: false, reason: 'pattern did not match' };
+  }
+}
+
+function parseIndependence(raw: unknown): IndependenceSpec {
+  if (raw === undefined) return { enforce: true };
+  const value = asRecord(raw, 'independence');
+  for (const key of Object.keys(value)) {
+    if (key !== 'enforce' && key !== 'reason')
+      throw new Error(`independence has unknown key "${key}"`);
+  }
+  if (typeof value.enforce !== 'boolean') throw new Error('independence.enforce must be a boolean');
+  if (value.enforce) return { enforce: true };
+  const reason = typeof value.reason === 'string' ? value.reason.trim() : '';
+  if (reason.length < 10) {
+    throw new Error('waiving independence requires independence.reason (at least 10 characters)');
+  }
+  return { enforce: false, waiverReason: reason.slice(0, 300) };
+}
+
+/** Independence groups of every candidate a role may call (primary and fallbacks). */
+function groupsOf(role: RoleSpec, bindings: Readonly<Record<string, BindingSpec>>): string[] {
+  if (role.bindings) {
+    return role.bindings.map((id) => {
+      const binding = bindings[id] as BindingSpec;
+      return binding.independenceGroup ?? `${binding.provider}/${binding.model}`;
+    });
+  }
+  return [`default/${role.model as string}`];
+}
+
+/**
+ * "A producer cannot be the reviewer of its own output": a node whose role outputs a `verdict` must not
+ * share an independence group (default: provider/model) with the MODEL nodes that produced what it
+ * reviews — its direct MODEL predecessors and every ancestor that writes `changes`. Fallback candidates
+ * are included, so an outage cannot silently collapse independence.
+ */
+function checkReviewerIndependence(
+  nodes: readonly { id: string; kind: string; role?: string }[],
+  edges: readonly { from: string; to: string }[],
+  roles: Readonly<Record<string, RoleSpec>>,
+  bindings: Readonly<Record<string, BindingSpec>>,
+): void {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const parents = (id: string): string[] =>
+    edges.filter((edge) => edge.to === id).map((edge) => edge.from);
+  for (const reviewer of nodes) {
+    const reviewerRole = reviewer.role ? roles[reviewer.role] : undefined;
+    if (reviewer.kind !== 'MODEL' || reviewerRole?.output?.type !== 'verdict') continue;
+    const reviewerGroups = new Set(groupsOf(reviewerRole, bindings));
+
+    const producers = new Set<string>(
+      parents(reviewer.id).filter((id) => byId.get(id)?.kind === 'MODEL'),
+    );
+    const queue = parents(reviewer.id);
+    const seen = new Set<string>();
+    while (queue.length > 0) {
+      const id = queue.shift() as string;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const node = byId.get(id);
+      const role = node?.role ? roles[node.role] : undefined;
+      if (node?.kind === 'MODEL' && role?.output?.type === 'changes') producers.add(id);
+      queue.push(...parents(id));
+    }
+
+    for (const id of producers) {
+      const producerRole = roles[byId.get(id)?.role as string] as RoleSpec;
+      const shared = groupsOf(producerRole, bindings).find((group) => reviewerGroups.has(group));
+      if (shared !== undefined) {
+        throw new Error(
+          `reviewer node ${reviewer.id} is not independent from producer node ${id} (shared group "${shared}"): ` +
+            'use a different model/provider, set distinct independenceGroup values, or waive with independence.reason',
+        );
+      }
+    }
   }
 }
 

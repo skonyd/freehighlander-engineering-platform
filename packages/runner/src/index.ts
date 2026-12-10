@@ -16,6 +16,7 @@ export {
   type ParallelSpec,
   type BindingSpec,
   type CircuitBreakerSpec,
+  type IndependenceSpec,
   type GateSpec,
   type ProviderSpec,
   type RiskTier,

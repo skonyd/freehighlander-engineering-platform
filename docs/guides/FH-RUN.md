@@ -83,6 +83,19 @@ aday atlanır. API anahtarı: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (yoksa `FH_P
 Provider/binding kimlikleri 3–128 karakter olmalıdır. Çevrimdışı demo:
 `examples/workflows/plan-review-fallback.yaml`.
 
+## Bağımsızlık kuralı: üreten ≠ inceleyen
+
+`output: verdict` veren bir düğüm, incelediği çıktıyı **üreten** düğümlerle aynı bağımsızlık grubunu
+paylaşamaz; ihlal workflow **yüklenirken** reddedilir. Üreticiler: doğrudan MODEL öncülleri ve `output: changes`
+yazan tüm atalar (planlayıcı gibi dolaylı düğümler dahil değildir — güçlü model hem planlayıp hem inceleyebilir).
+
+- Grup varsayılanı `sağlayıcı/model`'dir; aynı modele iki ayrı binding bağlamak bağımsızlık **sağlamaz**.
+  `bindings.<id>.independenceGroup` ile açıkça ayrı gruplar (ör. `dev-team` / `audit-team`) verilebilir.
+- Fallback adayları da denetlenir: bir kesinti bağımsızlığı sessizce çökertemez.
+- Tek model varsa (ör. pilot) kural **gerekçeyle** bırakılabilir ve kayıt altına alınır:
+  `independence: { enforce: false, reason: "pilot: tek yerel model" }` — `run.started` olayında
+  `independence: WAIVED` ve gerekçe görünür. Son onay yine imzalı insan kararıdır.
+
 ## Çalışma alanı ve yan etkili düğümler (`COMMAND`)
 
 Kod değişikliği ve test koşturma `COMMAND` düğümleriyle yapılır; hepsi **izole bir git worktree'sinde** çalışır,

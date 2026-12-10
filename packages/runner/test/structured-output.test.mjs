@@ -35,7 +35,7 @@ const raw = (output, extra = {}) => ({
   riskTier: 'HIGH',
   roles: {
     coder: { model: 'm', instructions: 'Write code.' },
-    reviewer: { model: 'm', instructions: 'Review.', ...(output ? { output } : {}) },
+    reviewer: { model: 'reviewer-model', instructions: 'Review.', ...(output ? { output } : {}) },
   },
   nodes: [
     { id: 'code', kind: 'MODEL', role: 'coder' },
