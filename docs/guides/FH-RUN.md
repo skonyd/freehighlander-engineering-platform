@@ -476,7 +476,28 @@ read-only sandbox), and grants `providers.<id>.mode: worktree-read` in `repo-acc
   caps `workspaceMax*`), is removed after the node, and its `treeHash` + file count are recorded in telemetry
   (`kind: repo-worktree`), so the exact tree a model could read is auditable.
 - A provider without a `worktree_read_args` profile refuses the call; `fh run check` reports it before the run.
-- Not yet: write access / git for the provider (`worktree-write`), planned.
+
+### `mode: worktree-write` (the provider edits a scratch copy)
+
+```yaml
+roles:
+  coder: { bindings: [coder-codex], output: { type: changes } }
+nodes:
+  - { id: code, kind: MODEL, role: coder, repoContext: { mode: worktree-write, paths: [src/] } }
+```
+
+The same filtered export, but writable and thrown away afterwards. The CLI runs with a registered
+`worktree_write_args` profile (Claude Code: `Read,Grep,Glob,Edit,Write`, no shell; Codex: `workspace-write`
+sandbox with the network off). When the tool finishes, the harness collects the added/changed files and uses
+**that** as the node's `changes` reply (the model's own text is ignored), so everything downstream is unchanged:
+change budget, `apply-changes` in the isolated git worktree, registered tests, review, signed human approval.
+
+- Requires `output: { type: changes }` on the role and `providers.<id>.mode: worktree-write` in
+  `repo-access.yaml` (a stronger grant covers weaker requests). Set it with `fh repo-access set`.
+- Collection fails closed: deletions, symlinks, binary/oversized files, secret-looking content, and any path
+  the export withheld or that is denied (`.git/`, `.freehighlander/`, env/key files) are refused, as is an
+  empty edit. Telemetry records `kind: repo-worktree-write` with the base revision and tree hash.
+- Nothing is ever written to the real repository by this mode.
 
 ### Viewing repository access: `fh dashboard`
 

@@ -251,7 +251,11 @@ test('the writable export collects only real edits and refuses deletions, symlin
     );
     await assert.rejects(
       edit(async (dir) =>
-        writeFileSync(path.join(dir, 'src/s.ts'), 'const k = "-----BEGIN PRIVATE KEY-----";\n'),
+        writeFileSync(
+          path.join(dir, 'src/s.ts'),
+          `const k = "${['-----BEGIN', 'PRIVATE KEY-----'].join(' ')}";
+`,
+        ),
       ),
       /secret/,
     );

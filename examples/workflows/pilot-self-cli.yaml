@@ -10,7 +10,7 @@ classification: INTERNAL
 riskTier: HIGH
 
 budget:
-  run: { maxModelCalls: 12, maxTokens: 300000, maxWallClockMs: 3600000 }
+  run: { maxModelCalls: 12, maxTokens: 800000, maxWallClockMs: 3600000 }
   warnAt: 0.8
 
 providers:

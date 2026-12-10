@@ -158,3 +158,4 @@ FH-KUIKA bu iki hedeften sonra, opsiyonel olarak ele alınır.
 - `repoContext`/`memory` ayarları artık `contextHash` ile run state'e bağlı; resume sırasında değişirse reddedilir (workflow hash'ine dahil edilmesi orchestration motorunu değiştireceği için ayrı bırakıldı).
 - `--retry` yerine `fh run reassign <runId> --role <rol> --reason ...` (`--to` verilmezse mevcut binding'lerle yeniden dener) eklendi.
 - Web: `fh dashboard` salt-okunur `/repo-access` sayfası eklendi (politika + doğrulanmış imzalı değişiklik günlüğü). Değiştirme yetkisi bilerek CLI'da (imza/parola); arayüzden yazma ancak bir yetki akışı tasarlanınca.
+- `worktree-write` tamam (Codex/Claude kendi scratch kopyasında düzenler, harness değişen dosyaları `changes` olarak toplar). Gerçek koşuda Codex 3 dosya üretti, install+test geçti. Kalan: Windows/macOS profilleri, bütçe/token ölçümü (claude Read turları pahalı), benchmark.
