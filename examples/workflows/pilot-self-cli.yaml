@@ -47,8 +47,8 @@ roles:
 nodes:
   # The harness reads these files from the committed HEAD and quotes them to the model (read-only snapshot;
   # which providers may receive it is decided in .freehighlander/repo-access.yaml).
-  - { id: plan, kind: MODEL, role: planner, repoContext: { paths: [tools/project/check-entrypoints.mjs, tools/project/lib/workspace-entrypoints.mjs], maxBytes: 65536 } }
-  - { id: code, kind: MODEL, role: coder, repoContext: { paths: [tools/project/check-entrypoints.mjs], maxBytes: 65536 } }
+  - { id: plan, kind: MODEL, role: planner, repoContext: { paths: [tools/project/check-entrypoints.mjs, tools/project/lib/workspace-entrypoints.mjs, tools/project/test/workspace-entrypoints.test.mjs], maxBytes: 65536 } }
+  - { id: code, kind: MODEL, role: coder, repoContext: { paths: [tools/project/check-entrypoints.mjs, tools/project/lib/workspace-entrypoints.mjs, tools/project/test/workspace-entrypoints.test.mjs], maxBytes: 65536 } }
   - { id: apply, kind: COMMAND, command: { action: apply-changes, from: code } }
   - { id: install, kind: COMMAND, command: { action: run, id: install, timeoutMs: 600000 } }
   - { id: test, kind: COMMAND, command: { action: run, id: test, timeoutMs: 600000 } }
