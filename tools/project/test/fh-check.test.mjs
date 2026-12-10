@@ -80,6 +80,7 @@ test('check reports a ready pilot setup as OK without calling any model', async 
     assert.equal(report.workspace.head, git(env.target, 'rev-parse', 'HEAD').trim());
     assert.deepEqual(report.approvers.trusted, ['tester']);
     assert.ok(report.warnings.some((w) => /no run budget/.test(w)));
+    assert.ok(report.warnings.some((w) => /trust store is not committed to git/.test(w)));
     const text = formatCheck(report);
     assert.match(text, /check: OK/);
     assert.match(text, /workspace: repo=/);

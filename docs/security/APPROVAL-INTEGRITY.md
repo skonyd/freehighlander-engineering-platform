@@ -36,15 +36,19 @@ Before 1.7 a decision hash was a plain `sha256`; any process able to run `fh run
 
 - Anyone who **knows the passphrase** and has the key file can approve. Keep both private; use a strong
   passphrase; back up the key file separately from the repository.
-- An attacker who can replace the **root** of an unpinned trust store (delete the file and bootstrap their
-  own) creates a self-consistent chain. Commit `.freehighlander/approvers.json`; it is covered by CODEOWNERS
-  (`/.freehighlander/`), so changes need human review. Do not rely on the working copy alone.
+- The **root pin** depends on the trust store being committed. Once `.freehighlander/approvers.json` is in git,
+  the working copy's root must equal the root at `HEAD`; deleting the file and bootstrapping a new self-signed
+  root is refused (nothing is trusted until the reviewed file is restored). Before the first commit there is
+  nothing to pin (`fh run check` warns). An attacker who can also **commit** the replacement locally bypasses
+  the pin; the remaining defense is review: `/.freehighlander/` is under CODEOWNERS, so enable branch
+  protection / required review on the remote.
 - Same-user malware that can read terminal input (keylogger, pty driving with a known passphrase) defeats any
   local passphrase scheme. Hardware-backed keys / a separate approval device are the next step.
 - Operator flags such as `--allow-remote-egress` are not signed; they are set by whoever invokes the command.
 
 ## Not yet done
 
-- Compare the working-copy trust store with `git HEAD` and refuse on an unreviewed root change.
+- Remote-anchored pinning (e.g. a signed tag or a hash held outside the working copy).
+
 - Signed operator overrides (egress approval, budget override) and approver revocation.
 - Hardware key (WebAuthn/PIV) support; enterprise identity stays under ADR-0023.

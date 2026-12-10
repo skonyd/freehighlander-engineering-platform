@@ -671,3 +671,76 @@ test('hosted providers need an API key and are treated as remote', () => {
     value: 'k',
   });
 });
+
+test('the committed trust root is pinned: replacing the root with a new self-signed chain is refused', async () => {
+  const { execFileSync } = await import('node:child_process');
+  const { loadTrust, committedTrustRoot, trustFile, readTrustStore } =
+    await import('../lib/fh-approver.mjs');
+  const { writeFile, rm: remove } = await import('node:fs/promises');
+  const root = await mkdtemp(path.join(tmpdir(), 'fh-trust-pin-'));
+  const git = (...args) =>
+    execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t.t', ...args], {
+      cwd: root,
+      encoding: 'utf8',
+    });
+  try {
+    await mkdir(path.join(root, '.freehighlander'), { recursive: true });
+    git('init', '-q', '-b', 'main');
+    const home = path.join(root, 'approver-home');
+    const env = { FH_APPROVER_HOME: home };
+    const init = (args, ...secrets) =>
+      executeApproverInit({
+        parsed: parseApproverArgs(['init', ...args]),
+        root,
+        env,
+        readPassphrase: answers(...secrets),
+      });
+
+    // not committed yet: nothing to pin, the chain alone decides
+    await init(['--id', 'alice'], PASS, PASS);
+    assert.equal(committedTrustRoot(root), null);
+    assert.deepEqual([...(await loadTrust(root)).trusted.keys()], ['alice']);
+
+    git('add', '-A');
+    git('commit', '-q', '-m', 'trust root');
+    assert.equal(committedTrustRoot(root).id, 'alice');
+    assert.deepEqual([...(await loadTrust(root)).trusted.keys()], ['alice']);
+
+    // an uncommitted, correctly sponsored addition is fine (chained to the pinned root)
+    await init(
+      ['--id', 'bob', '--sponsor', 'alice'],
+      PASS,
+      'bobs long passphrase',
+      'bobs long passphrase',
+    );
+    assert.deepEqual([...(await loadTrust(root)).trusted.keys()], ['alice', 'bob']);
+
+    // attack: delete the store and bootstrap a brand-new, self-consistent root
+    const original = await readFile(trustFile(root), 'utf8');
+    await remove(trustFile(root));
+    const evilEnv = { FH_APPROVER_HOME: path.join(root, 'evil-home') };
+    await executeApproverInit({
+      parsed: parseApproverArgs(['init', '--id', 'mallory']),
+      root,
+      env: evilEnv,
+      readPassphrase: answers('mallory long passphrase', 'mallory long passphrase'),
+    });
+    const forged = await loadTrust(root);
+    assert.equal(forged.trusted.size, 0, 'a replaced root trusts nobody');
+    assert.match(
+      forged.errors.at(-1),
+      /trust root differs from git HEAD \(expected approver "alice"\)/,
+    );
+
+    // restoring the reviewed file restores trust
+    await writeFile(trustFile(root), original, 'utf8');
+    assert.deepEqual([...(await loadTrust(root)).trusted.keys()], ['alice', 'bob']);
+    assert.equal((await readTrustStore(root)).approvers.length, 2);
+
+    // a deleted store with a committed root also trusts nobody
+    await remove(trustFile(root));
+    assert.equal((await loadTrust(root)).trusted.size, 0);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

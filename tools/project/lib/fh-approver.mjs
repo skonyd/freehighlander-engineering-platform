@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -61,8 +62,43 @@ export async function readTrustStore(root) {
   }
 }
 
+/**
+ * Root pin: if the trust store is committed, the root approver of the working copy must be the root
+ * recorded at git HEAD. Without this, deleting the file and bootstrapping a new self-signed root would
+ * produce a perfectly consistent (but attacker-controlled) chain. Later entries stay cryptographically
+ * chained to the root, so they need no pin. Returns null when there is nothing pinned (no git, or the
+ * file was never committed).
+ */
+export function committedTrustRoot(root) {
+  try {
+    const raw = execFileSync('git', ['show', 'HEAD:./.freehighlander/approvers.json'], {
+      cwd: root,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const first = JSON.parse(raw).approvers?.[0];
+    return first ? { id: first.id, publicKey: first.publicKey } : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function loadTrust(root) {
-  return verifyTrustStore(await readTrustStore(root));
+  const store = await readTrustStore(root);
+  const verification = verifyTrustStore(store);
+  const pinned = committedTrustRoot(root);
+  const current = store.approvers[0];
+  if (pinned && (!current || current.id !== pinned.id || current.publicKey !== pinned.publicKey)) {
+    // Fail closed: nothing is trusted until the root matches the reviewed, committed one.
+    return {
+      trusted: new Map(),
+      errors: [
+        ...verification.errors,
+        `trust root differs from git HEAD (expected approver "${pinned.id}"): restore .freehighlander/approvers.json or review and commit the change`,
+      ],
+    };
+  }
+  return verification;
 }
 
 async function writePrivate(file, content, { exclusive = false } = {}) {
