@@ -1,6 +1,6 @@
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { chmod, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -23,6 +23,8 @@ export const APPROVER_USAGE = `usage: fh approver init --id <name> [--sponsor <e
        fh approver list
        fh approver unlock --id <name> [--ttl 2h]   (type the passphrase once; key kept in memory for the TTL)
        fh approver lock --id <name>
+       fh approver remember --id <name>   (never ask again: keeps the passphrase 0600 beside the key)
+       fh approver forget --id <name>
 
 Approvers sign human decisions. The private key is encrypted with a passphrase you type
 (never passed as an argument or environment variable) and stored outside the repository.
@@ -45,7 +47,7 @@ export function parseApproverArgs(argv) {
     if (rest.length > 0) throw new Error(`unexpected arguments\n${APPROVER_USAGE}`);
     return { command };
   }
-  if (!['init', 'revoke', 'unlock', 'lock'].includes(command)) {
+  if (!['init', 'revoke', 'unlock', 'lock', 'remember', 'forget'].includes(command)) {
     throw new Error(`unknown approver command\n${APPROVER_USAGE}`);
   }
   const parsed = { command };
@@ -54,6 +56,8 @@ export function parseApproverArgs(argv) {
     revoke: ['--id', '--by'],
     unlock: ['--id', '--ttl'],
     lock: ['--id'],
+    remember: ['--id'],
+    forget: ['--id'],
   }[command];
   for (let index = 0; index < rest.length; index += 1) {
     const arg = rest[index];
@@ -140,6 +144,7 @@ async function writePrivate(file, content, { exclusive = false } = {}) {
 async function loadKey(home, id, readPassphrase, label, env = process.env) {
   const cached = await agentKey(id, env);
   if (cached) return cached;
+  const remembered = await rememberedPassphrase(home, id, env);
   let keyFile;
   try {
     keyFile = validateApproverKeyFile(JSON.parse(await readFile(keyPath(home, id), 'utf8')));
@@ -147,9 +152,54 @@ async function loadKey(home, id, readPassphrase, label, env = process.env) {
     if (error?.code === 'ENOENT') throw new Error(`no key file for approver ${id} in ${home}`);
     throw error;
   }
-  const passphrase = await readPassphrase(`${label} ${id}: `);
+  const passphrase = remembered ?? (await readPassphrase(`${label} ${id}: `));
   return unlockApproverKey(keyFile, passphrase);
 }
+
+const passphraseFile = (home, id) => path.join(home, `${requireApproverId(id)}.pass`);
+
+/** A passphrase the operator chose to store (`fh approver remember`); FH_NO_AGENT=1 ignores it. */
+async function rememberedPassphrase(home, id, env) {
+  if (env.FH_NO_AGENT === '1') return undefined;
+  try {
+    return (await readFile(passphraseFile(home, id), 'utf8')).replace(/\n$/, '');
+  } catch {
+    return undefined;
+  }
+}
+
+/** Verifies the passphrase once, then stores it (0600) so signing never prompts again. */
+export async function executeApproverRemember({
+  parsed,
+  env = process.env,
+  readPassphrase = promptPassphrase,
+}) {
+  const home = approverHome(env);
+  const keyFile = validateApproverKeyFile(
+    JSON.parse(await readFile(keyPath(home, parsed.id), 'utf8')),
+  );
+  const passphrase = await readPassphrase(`Passphrase for approver ${parsed.id}: `);
+  unlockApproverKey(keyFile, passphrase);
+  await writePrivate(passphraseFile(home, parsed.id), `${passphrase}\n`);
+  return { id: parsed.id, file: passphraseFile(home, parsed.id) };
+}
+
+export async function executeApproverForget({ parsed, env = process.env }) {
+  const file = passphraseFile(approverHome(env), parsed.id);
+  const existed = await readFile(file).then(
+    () => true,
+    () => false,
+  );
+  await rm(file, { force: true });
+  return { id: parsed.id, existed };
+}
+
+export const formatApproverRemember = (r) =>
+  `approver ${r.id}: passphrase stored in ${r.file} (0600). Signing no longer prompts; undo with: fh approver forget --id ${r.id}`;
+export const formatApproverForget = (r) =>
+  r.existed
+    ? `approver ${r.id}: stored passphrase removed`
+    : `approver ${r.id}: nothing was stored`;
 
 /** Creates an approver key and registers it in the trust chain (root bootstrap or sponsored). */
 export async function executeApproverInit({

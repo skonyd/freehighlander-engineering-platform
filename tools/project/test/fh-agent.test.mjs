@@ -6,10 +6,14 @@ import test from 'node:test';
 import { sign } from 'node:crypto';
 
 import {
+  executeApproverForget,
   executeApproverInit,
   executeApproverLock,
+  executeApproverRemember,
   executeApproverUnlock,
+  formatApproverForget,
   formatApproverLock,
+  formatApproverRemember,
   formatApproverUnlock,
   loadKey,
   parseApproverArgs,
@@ -110,4 +114,41 @@ test('argument parsing for unlock and lock', () => {
   });
   assert.throws(() => parseApproverArgs(['unlock', '--id', 'alice', '--ttl', '30h']), /--ttl/);
   assert.throws(() => parseApproverArgs(['lock']), /--id is required/);
+});
+
+test('remember stores a verified passphrase so signing never prompts; forget undoes it', async () => {
+  const { root, env } = await fixture();
+  try {
+    await assert.rejects(
+      executeApproverRemember({
+        parsed: parseApproverArgs(['remember', '--id', 'alice']),
+        env,
+        readPassphrase: async () => 'wrong passphrase!',
+      }),
+      /incorrect passphrase/,
+    );
+    const result = await executeApproverRemember({
+      parsed: parseApproverArgs(['remember', '--id', 'alice']),
+      env,
+      readPassphrase: async () => PASS,
+    });
+    assert.match(formatApproverRemember(result), /no longer prompts/);
+    assert.equal((await stat(result.file)).mode & 0o777, 0o600);
+    const key = await loadKey(env.FH_APPROVER_HOME, 'alice', never, 'x', env);
+    assert.ok(sign(null, Buffer.from('m'), key).length > 0);
+    await assert.rejects(
+      loadKey(env.FH_APPROVER_HOME, 'alice', never, 'x', { ...env, FH_NO_AGENT: '1' }),
+      /must not be requested/,
+    );
+    const gone = await executeApproverForget({
+      parsed: parseApproverArgs(['forget', '--id', 'alice']),
+      env,
+    });
+    assert.match(formatApproverForget(gone), /removed/);
+    await assert.rejects(loadKey(env.FH_APPROVER_HOME, 'alice', never, 'x', env), /must not be/);
+    const none = await executeApproverForget({ parsed: { id: 'alice' }, env });
+    assert.match(formatApproverForget(none), /nothing was stored/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
