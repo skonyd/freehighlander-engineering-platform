@@ -6,13 +6,16 @@ import {
   MIN_PASSPHRASE_LENGTH,
   buildNodeApprovalRequest,
   createApproverKey,
+  createRevocation,
   createTrustEntry,
   recordOperatorDecision,
   requireApproverId,
   signDecision,
+  signOverrideGrant,
   trustedDecisionVerifier,
   unlockApproverKey,
   validateApproverKeyFile,
+  verifyOverrideGrant,
   verifySignedDecision,
   verifyTrustStore,
 } from '../dist/index.js';
@@ -175,7 +178,153 @@ test('decisions verify only with a trusted approver signature bound to the exact
   const verifier = trustedDecisionVerifier(trust);
   assert.equal(verifier(req, signed).ok, true);
   assert.match(
-    trustedDecisionVerifier({ trusted: new Map(), errors: [] })(req, signed).reason,
+    trustedDecisionVerifier({ trusted: new Map(), errors: [], revoked: [] })(req, signed).reason,
     /no trusted approvers/,
   );
+});
+
+function chain() {
+  const alice = root();
+  const bob = createApproverKey('bob', 'bobs long passphrase');
+  const carol = createApproverKey('carol', 'carols long passphrase');
+  const entries = [
+    alice.entry,
+    createTrustEntry(bob.keyFile, { id: 'alice', privateKey: alice.privateKey }),
+    createTrustEntry(carol.keyFile, { id: 'bob', privateKey: bob.privateKey }),
+  ];
+  return { alice, bob, carol, entries };
+}
+
+test('revocation removes an approver and their past signatures; descendants keep their own keys', () => {
+  const { alice, bob, carol, entries } = chain();
+  const req = request();
+  const signedByBob = signDecision(bob.privateKey, recordOperatorDecision(req, 'bob', 'APPROVE'));
+  const before = verifyTrustStore({ schemaVersion: 1, approvers: entries });
+  assert.equal(verifySignedDecision(before.trusted, req, signedByBob).ok, true);
+
+  const store = {
+    schemaVersion: 1,
+    approvers: entries,
+    revocations: [createRevocation('bob', { id: 'alice', privateKey: alice.privateKey })],
+  };
+  const after = verifyTrustStore(store);
+  assert.deepEqual(after.errors, []);
+  assert.deepEqual(after.revoked, ['bob']);
+  assert.deepEqual([...after.trusted.keys()], ['alice', 'carol']);
+  assert.match(verifySignedDecision(after.trusted, req, signedByBob).reason, /not trusted/);
+  const signedByCarol = signDecision(
+    carol.privateKey,
+    recordOperatorDecision(req, 'carol', 'APPROVE'),
+  );
+  assert.equal(verifySignedDecision(after.trusted, req, signedByCarol).ok, true);
+
+  // a compromised approver may retire their own key
+  const self = verifyTrustStore({
+    ...store,
+    revocations: [createRevocation('bob', { id: 'bob', privateKey: bob.privateKey })],
+  });
+  assert.deepEqual(self.revoked, ['bob']);
+});
+
+test('invalid revocations are rejected and never remove anyone', () => {
+  const { alice, bob, carol, entries } = chain();
+  const mallory = createApproverKey('mallory', 'mallory long passphrase');
+  const run = (revocations) =>
+    verifyTrustStore({ schemaVersion: 1, approvers: entries, revocations });
+
+  const rootRevoked = run([createRevocation('alice', { id: 'bob', privateKey: bob.privateKey })]);
+  assert.match(rootRevoked.errors[0], /root approver cannot be revoked/);
+  assert.ok(rootRevoked.trusted.has('alice'));
+  assert.match(
+    run([createRevocation('ghost', { id: 'alice', privateKey: alice.privateKey })]).errors[0],
+    /not trusted/,
+  );
+  assert.match(
+    run([createRevocation('bob', { id: 'mallory', privateKey: mallory.privateKey })]).errors[0],
+    /revoking approver is not trusted/,
+  );
+  assert.match(
+    run([createRevocation('bob', { id: 'alice', privateKey: mallory.privateKey })]).errors[0],
+    /signature does not verify/,
+  );
+  const forged = {
+    ...createRevocation('bob', { id: 'alice', privateKey: alice.privateKey }),
+    id: 'carol',
+  };
+  const forgedResult = run([forged]);
+  assert.match(forgedResult.errors[0], /signature does not verify/);
+  assert.ok(forgedResult.trusted.has('carol'));
+
+  // order matters: an approver revoked earlier can no longer revoke others
+  const ordered = run([
+    createRevocation('bob', { id: 'alice', privateKey: alice.privateKey }),
+    createRevocation('carol', { id: 'bob', privateKey: bob.privateKey }),
+  ]);
+  assert.deepEqual(ordered.revoked, ['bob']);
+  assert.match(ordered.errors[0], /revoking approver is not trusted/);
+  assert.ok(ordered.trusted.has('carol'));
+  assert.throws(
+    () => createRevocation('../x', { id: 'alice', privateKey: carol.privateKey }),
+    /approver id/,
+  );
+});
+
+test('signed override grants are workflow-bound, classification-bound, fresh and from a trusted approver', () => {
+  const alice = root();
+  const trust = verifyTrustStore({ schemaVersion: 1, approvers: [alice.entry] });
+  const now = new Date('2026-12-10T10:00:00.000Z');
+  const base = {
+    kind: 'EGRESS',
+    workflowHash: 'a'.repeat(64),
+    classification: 'INTERNAL',
+    approverId: 'alice',
+    signedAt: '2026-12-10T09:59:00.000Z',
+    expiresAt: '2026-12-10T10:14:00.000Z',
+  };
+  const grant = signOverrideGrant(alice.privateKey, base);
+  const expected = {
+    kind: 'EGRESS',
+    workflowHash: base.workflowHash,
+    classification: 'INTERNAL',
+    now,
+  };
+  assert.deepEqual(verifyOverrideGrant(trust.trusted, grant, expected), { ok: true });
+
+  const reason = (g, e = expected, map = trust.trusted) => verifyOverrideGrant(map, g, e).reason;
+  assert.match(reason({ ...grant, kind: 'BUDGET' }), /kind mismatch/);
+  assert.match(reason(grant, { ...expected, workflowHash: 'b'.repeat(64) }), /different workflow/);
+  assert.match(
+    reason(grant, { ...expected, classification: 'CONFIDENTIAL' }),
+    /different data classification/,
+  );
+  assert.match(reason(grant, expected, new Map()), /not trusted/);
+  assert.match(
+    reason(grant, { ...expected, now: new Date('2026-12-10T10:30:00.000Z') }),
+    /expired/,
+  );
+  assert.match(
+    reason(
+      signOverrideGrant(alice.privateKey, {
+        ...base,
+        signedAt: '2026-12-10T10:30:00.000Z',
+        expiresAt: '2026-12-10T10:45:00.000Z',
+      }),
+    ),
+    /future/,
+  );
+  assert.match(
+    reason(signOverrideGrant(alice.privateKey, { ...base, expiresAt: base.signedAt })),
+    /validity window/,
+  );
+  assert.match(
+    reason(signOverrideGrant(alice.privateKey, { ...base, signedAt: 'nope' })),
+    /validity window/,
+  );
+  assert.match(
+    reason({ ...grant, expiresAt: '2026-12-11T10:00:00.000Z' }),
+    /does not verify/,
+    'extending the validity breaks the signature',
+  );
+  const mallory = createApproverKey('mallory', 'mallory long passphrase');
+  assert.match(reason(signOverrideGrant(mallory.privateKey, base)), /does not verify/);
 });

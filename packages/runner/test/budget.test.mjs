@@ -431,3 +431,96 @@ test('budget, pricing and timeout configuration is validated', () => {
   assert.equal(ok.roles.writer.timeoutMs, 1000);
   assert.equal(parseRunnableWorkflow(workflow()).budget.warnAt, 0.8);
 });
+
+test('ledger enforces provider scopes alongside run and role scopes and snapshots them', () => {
+  const ledger = new BudgetLedger(
+    spec({ providers: { paid: { maxTokens: 50, maxModelCalls: 2 } } }),
+    () => 0,
+  );
+  ledger.settle(ledger.reserve('r', 20, 0, 'paid'), { tokens: 30, costUsd: 0 });
+  // the free provider is unaffected by the paid provider's cap
+  ledger.settle(ledger.reserve('r', 500, 0, 'free'), { tokens: 500, costUsd: 0 });
+  assert.throws(() => ledger.reserve('r', 25, 0, 'paid'), /provider:paid tokens 55\/50/);
+  ledger.settle(ledger.reserve('r', 1, 0, 'paid'), { tokens: 1, costUsd: 0 });
+  assert.throws(() => ledger.reserve('r', 1, 0, 'paid'), /provider:paid calls 2\/2/);
+  const snapshot = ledger.snapshot();
+  assert.equal(snapshot.byProvider.paid.calls, 2);
+  assert.equal(snapshot.byProvider.free.tokens, 500);
+  const restored = new BudgetLedger(
+    spec({ providers: { paid: { maxModelCalls: 2 } } }),
+    () => 0,
+    snapshot,
+  );
+  assert.throws(() => restored.reserve('r', 1, 0, 'paid'), /provider:paid calls/);
+  assert.equal(new BudgetLedger(spec({}), () => 0).snapshot().byProvider, undefined);
+});
+
+test('a provider budget caps a paid provider in a real run and falls through to its fallback only on availability', async () => {
+  const roles = { writer: { bindings: ['bind-paid'], instructions: 'W.' } };
+  const raw = {
+    id: 'wf',
+    version: '1.0.0',
+    budget: { providers: { paid: { maxModelCalls: 1 } } },
+    providers: { paid: { type: 'mock' } },
+    bindings: { 'bind-paid': { provider: 'paid', model: 'm' } },
+    roles,
+    nodes: [
+      { id: 'a', kind: 'MODEL', role: 'writer' },
+      { id: 'b', kind: 'MODEL', role: 'writer' },
+    ],
+    edges: [{ from: 'a', to: 'b' }],
+  };
+  const adapter = provider();
+  adapter.id = 'paid';
+  const sink = new InMemoryEventSink();
+  const result = await run(raw, adapter, { sink, providers: { paid: { adapter, remote: false } } });
+  assert.equal(result.status, 'FAILED');
+  assert.equal(adapter.calls.length, 1);
+  assert.match(result.nodes[1].detail, /budget exhausted: provider:paid calls 1\/1/);
+  assert.equal(result.state.budget.byProvider.paid.calls, 1);
+  const event = sink.events.find(
+    (e) => e.type === 'budget.exhausted' && e.budget?.scope === 'provider:paid',
+  );
+  assert.equal(event.budget.unit, 'calls');
+});
+
+test('provider budgets are validated', () => {
+  const base = (providersBudget, bindings) => ({
+    id: 'wf',
+    version: '1.0.0',
+    budget: { providers: providersBudget },
+    providers: { paid: { type: 'mock' }, free: { type: 'mock' } },
+    bindings: bindings ?? { 'bind-paid': { provider: 'paid', model: 'm' } },
+    roles: { writer: { bindings: ['bind-paid'], instructions: 'W.' } },
+    nodes: [{ id: 'a', kind: 'MODEL', role: 'writer' }],
+    edges: [],
+  });
+  assert.equal(
+    parseRunnableWorkflow(base({ paid: { maxTokens: 10 } })).budget.providers.paid.maxTokens,
+    10,
+  );
+  assert.throws(
+    () => parseRunnableWorkflow(base({ ghost: { maxTokens: 1 } })),
+    /unknown provider ghost/,
+  );
+  assert.throws(
+    () => parseRunnableWorkflow(base({ paid: { maxWallClockMs: 5 } })),
+    /only valid for the run scope/,
+  );
+  assert.throws(
+    () => parseRunnableWorkflow(base({ paid: { maxCostUsd: 1 } })),
+    /every binding on provider paid to declare pricing/,
+  );
+  assert.throws(() => parseRunnableWorkflow(base({ free: { maxCostUsd: 1 } })), /declare pricing/);
+  const priced = base(
+    { paid: { maxCostUsd: 1 } },
+    {
+      'bind-paid': {
+        provider: 'paid',
+        model: 'm',
+        pricing: { inputPerMTokUsd: 1, outputPerMTokUsd: 2 },
+      },
+    },
+  );
+  assert.equal(parseRunnableWorkflow(priced).budget.providers.paid.maxCostUsd, 1);
+});

@@ -58,9 +58,18 @@ export interface TrustedApprover {
   readonly signature: string;
 }
 
+export interface Revocation {
+  /** The approver being revoked (never the root). */
+  readonly id: string;
+  /** A trusted approver (may be the same one, to retire a compromised key). */
+  readonly revokedBy: string;
+  readonly signature: string;
+}
+
 export interface TrustStore {
   readonly schemaVersion: 1;
   readonly approvers: readonly TrustedApprover[];
+  readonly revocations?: readonly Revocation[];
 }
 
 export interface DecisionSignature {
@@ -201,15 +210,18 @@ export function createTrustEntry(
 export interface TrustVerification {
   readonly trusted: ReadonlyMap<string, KeyObject>;
   readonly errors: readonly string[];
+  /** Approvers whose chain entry was valid but who were revoked (their decisions are rejected). */
+  readonly revoked: readonly string[];
 }
 
 /** Validates the chain of trust. Entries that fail are excluded (fail-closed). */
 export function verifyTrustStore(store: unknown): TrustVerification {
   const trusted = new Map<string, KeyObject>();
   const errors: string[] = [];
+  const revoked: string[] = [];
   const candidate = store as Partial<TrustStore> | null;
   if (!candidate || candidate.schemaVersion !== 1 || !Array.isArray(candidate.approvers)) {
-    return { trusted, errors: ['trust store is malformed'] };
+    return { trusted, errors: ['trust store is malformed'], revoked };
   }
   for (const [index, entry] of (candidate.approvers as TrustedApprover[]).entries()) {
     try {
@@ -237,7 +249,107 @@ export function verifyTrustStore(store: unknown): TrustVerification {
       );
     }
   }
-  return { trusted, errors };
+
+  // Revocations apply after the chain is built. Descendants keep their own keys (their sponsor
+  // signature was valid when issued); the revoked approver and its past signatures stop counting.
+  const rootId = (candidate.approvers as TrustedApprover[])[0]?.id;
+  for (const revocation of (candidate.revocations ?? []) as Revocation[]) {
+    try {
+      if (revocation.id === rootId) throw new Error('the root approver cannot be revoked');
+      if (!trusted.has(revocation.id)) throw new Error('approver is not trusted');
+      const signer = trusted.get(revocation.revokedBy);
+      if (!signer) throw new Error('revoking approver is not trusted');
+      const ok = verify(
+        null,
+        revocationMessage(revocation.id, revocation.revokedBy),
+        signer,
+        Buffer.from(revocation.signature, 'base64'),
+      );
+      if (!ok) throw new Error('revocation signature does not verify');
+      trusted.delete(revocation.id);
+      revoked.push(revocation.id);
+    } catch (error) {
+      errors.push(`revocation of ${String(revocation?.id)}: ${(error as Error).message}`);
+    }
+  }
+  return { trusted, errors, revoked };
+}
+
+const revocationMessage = (id: string, revokedBy: string): Buffer =>
+  Buffer.from(`fh-revoke-v1\n${id}\n${revokedBy}`, 'utf8');
+
+export function createRevocation(
+  id: string,
+  signer: { readonly id: string; readonly privateKey: KeyObject },
+): Revocation {
+  requireApproverId(id);
+  return {
+    id,
+    revokedBy: signer.id,
+    signature: sign(null, revocationMessage(id, signer.id), signer.privateKey).toString('base64'),
+  };
+}
+
+export interface OverrideGrant {
+  readonly kind: 'EGRESS';
+  readonly workflowHash: string;
+  readonly classification: string;
+  readonly approverId: string;
+  readonly signedAt: string;
+  readonly expiresAt: string;
+  readonly signature: string;
+}
+
+const grantMessage = (grant: Omit<OverrideGrant, 'signature'>): Buffer =>
+  Buffer.from(
+    [
+      'fh-override-v1',
+      grant.kind,
+      grant.workflowHash,
+      grant.classification,
+      grant.approverId,
+      grant.signedAt,
+      grant.expiresAt,
+    ].join('\n'),
+    'utf8',
+  );
+
+/**
+ * A short-lived, workflow-bound grant that a human signs at the moment they authorize an operator
+ * override (e.g. INTERNAL data leaving the machine). A bare CLI flag cannot produce one.
+ */
+export function signOverrideGrant(
+  privateKey: KeyObject,
+  grant: Omit<OverrideGrant, 'signature'>,
+): OverrideGrant {
+  return { ...grant, signature: sign(null, grantMessage(grant), privateKey).toString('base64') };
+}
+
+export function verifyOverrideGrant(
+  trusted: ReadonlyMap<string, KeyObject>,
+  grant: OverrideGrant,
+  expected: { kind: 'EGRESS'; workflowHash: string; classification: string; now: Date },
+): DecisionVerification {
+  if (grant.kind !== expected.kind) return { ok: false, reason: 'override kind mismatch' };
+  if (grant.workflowHash !== expected.workflowHash) {
+    return { ok: false, reason: 'override is bound to a different workflow' };
+  }
+  if (grant.classification !== expected.classification) {
+    return { ok: false, reason: 'override is bound to a different data classification' };
+  }
+  const key = trusted.get(grant.approverId);
+  if (!key) return { ok: false, reason: `approver ${grant.approverId} is not trusted` };
+  const signedAt = Date.parse(grant.signedAt);
+  const expiresAt = Date.parse(grant.expiresAt);
+  if (!Number.isFinite(signedAt) || !Number.isFinite(expiresAt) || expiresAt <= signedAt) {
+    return { ok: false, reason: 'override validity window is invalid' };
+  }
+  if (expected.now.getTime() >= expiresAt) return { ok: false, reason: 'override has expired' };
+  if (signedAt > expected.now.getTime() + 60_000) {
+    return { ok: false, reason: 'override is dated in the future' };
+  }
+  const valid = verify(null, grantMessage(grant), key, Buffer.from(grant.signature, 'base64'));
+  return valid ? { ok: true } : { ok: false, reason: 'override signature does not verify' };
 }
 
 const decisionMessage = (

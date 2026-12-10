@@ -61,12 +61,12 @@ npm run fh -- run check my-workflow.yaml --repo /yol/hedef-repo --offline  # ağ
 
 `check` model çağırmaz, repoya dokunmaz; eksik anahtarı, reddedilen egress'i, kayıtsız komutu, git olmayan repoyu,
 eksik onaylayıcıyı, açık devre kesiciyi ve bütçesizliği raporlar. Çıktı `check: OK` olana kadar düzelt.
-Uzak sağlayıcılara `INTERNAL` veri göndermek için bilinçli olarak `--allow-remote-egress` ver; `SECRET` hiç gitmez.
+Uzak sağlayıcılara `INTERNAL` veri göndermek için bilinçli olarak `--allow-remote-egress --by <adın>` ver (parolanı sorar, imzalı override olarak kaydedilir); `SECRET` hiç gitmez.
 
 ## 5. Çalıştır
 
 ```bash
-npm run fh -- run my-workflow.yaml --repo /yol/hedef-repo --task "Kullanıcı listesine sayfalama ekle" --allow-remote-egress
+npm run fh -- run my-workflow.yaml --repo /yol/hedef-repo --task "Kullanıcı listesine sayfalama ekle" --allow-remote-egress --by <adın> --by <adın>
 ```
 
 Akış: plan → kod (yapılandırılmış değişiklik listesi) → izole worktree'ye uygula → testin → diff → güçlü modelin
@@ -101,7 +101,7 @@ tanımlaman gerekir; sonuç yerel bir dala yazılır, push edilmez.
 | Belirti | Neden / çözüm |
 | --- | --- |
 | `needs an API key: set FH_PROVIDER_API_KEY_…` | Anahtar ortam değişkeni eksik (`check` hangisini söyler). |
-| `egress denied … --allow-remote-egress` | `INTERNAL` veri uzak sağlayıcıya çıkıyor; bilerek onayla ya da yerel model kullan. |
+| `egress denied …` | `INTERNAL` veri uzak sağlayıcıya çıkıyor; `--allow-remote-egress --by <adın>` ile imzalı olarak onayla ya da yerel model kullan. |
 | `reviewer node … is not independent from producer …` | İnceleyici ile kodlayıcı aynı model/grup; farklı model seç ya da gerekçeli `independence` muafiyeti ver. |
 | `invalid change set` | Model şemaya uymadı/yasak yol önerdi; `repairAttempts`'i artır ya da daha güçlü model kullan. |
 | `change budget violated` | Değişiklik `commands.yaml` sınırlarını aştı (yol/dosya/satır). |

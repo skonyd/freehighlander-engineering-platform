@@ -87,7 +87,7 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
       errors.push(
         `provider ${id}: egress denied for ${spec.classification} data — ${egress.reason}` +
           (remote && spec.classification === 'INTERNAL'
-            ? ' (pass --allow-remote-egress to approve)'
+            ? ' (approve with: --allow-remote-egress --by <approver id>)'
             : ''),
       );
     }

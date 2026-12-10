@@ -133,11 +133,33 @@ test('remote egress is denied by policy unless the operator approves it', async 
   assert.equal(denied.status, 'FAILED');
   assert.match(denied.nodes[0].detail, /egress denied/);
 
-  const approved = await runWorkflow(base(raw(), { remote: true, policyApproved: true }));
+  const approved = await runWorkflow(
+    base(raw(), {
+      remote: true,
+      policyApproved: true,
+      egressGrant: {
+        approverId: 'tester',
+        signedAt: '2026-12-10T10:00:00.000Z',
+        expiresAt: '2026-12-10T10:15:00.000Z',
+      },
+    }),
+  );
   assert.equal(approved.status, 'COMPLETED');
+  await assert.rejects(
+    runWorkflow(base(raw(), { remote: true, policyApproved: true })),
+    /requires the verified egressGrant/,
+  );
 
   const secret = await runWorkflow(
-    base(raw({ classification: 'SECRET' }), { remote: true, policyApproved: true }),
+    base(raw({ classification: 'SECRET' }), {
+      remote: true,
+      policyApproved: true,
+      egressGrant: {
+        approverId: 'tester',
+        signedAt: '2026-12-10T10:00:00.000Z',
+        expiresAt: '2026-12-10T10:15:00.000Z',
+      },
+    }),
   );
   assert.equal(secret.status, 'FAILED');
 });

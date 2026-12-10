@@ -19,6 +19,8 @@ export interface BudgetLimits {
 export interface BudgetSpec {
   readonly run?: BudgetLimits;
   readonly roles: Readonly<Record<string, BudgetLimits>>;
+  /** Per-provider limits within a run (e.g. cap a paid hosted provider while a local one is free). */
+  readonly providers?: Readonly<Record<string, BudgetLimits>>;
   /** Fraction of a limit at which a one-time warning is emitted (0 < warnAt <= 1). */
   readonly warnAt: number;
 }
@@ -53,11 +55,13 @@ export interface BudgetLedgerSnapshot {
   readonly calls: number;
   readonly elapsedMs: number;
   readonly byRole: Readonly<Record<string, Bucket>>;
+  readonly byProvider?: Readonly<Record<string, Bucket>>;
   readonly warned: readonly string[];
 }
 
 export interface Reservation {
   readonly role: string;
+  readonly provider?: string;
   readonly tokens: number;
   readonly costUsd: number;
 }
@@ -81,13 +85,9 @@ export class BudgetLedger {
   readonly #nowMs: () => number;
   readonly #startedAt: number;
   readonly #elapsedBefore: number;
-  readonly #total: Bucket;
-  readonly #byRole = new Map<string, Bucket>();
-  readonly #reserved = {
-    tokens: 0,
-    costUsd: 0,
-    byRole: new Map<string, { tokens: number; costUsd: number }>(),
-  };
+  /** Consumption per scope key: "run", "role:<name>", "provider:<id>". */
+  readonly #used = new Map<string, Bucket>();
+  readonly #reserved = new Map<string, { tokens: number; costUsd: number }>();
   readonly #warned: Set<string>;
 
   constructor(spec: BudgetSpec, nowMs: () => number, snapshot?: BudgetLedgerSnapshot) {
@@ -95,11 +95,17 @@ export class BudgetLedger {
     this.#nowMs = nowMs;
     this.#startedAt = nowMs();
     this.#elapsedBefore = snapshot?.elapsedMs ?? 0;
-    this.#total = snapshot
-      ? { tokens: snapshot.tokens, costUsd: snapshot.costUsd, calls: snapshot.calls }
-      : empty();
+    this.#used.set(
+      'run',
+      snapshot
+        ? { tokens: snapshot.tokens, costUsd: snapshot.costUsd, calls: snapshot.calls }
+        : empty(),
+    );
     for (const [role, bucket] of Object.entries(snapshot?.byRole ?? {})) {
-      this.#byRole.set(role, { ...bucket });
+      this.#used.set(`role:${role}`, { ...bucket });
+    }
+    for (const [provider, bucket] of Object.entries(snapshot?.byProvider ?? {})) {
+      this.#used.set(`provider:${provider}`, { ...bucket });
     }
     this.#warned = new Set(snapshot?.warned ?? []);
   }
@@ -114,29 +120,43 @@ export class BudgetLedger {
   }
 
   /** Atomic check-and-reserve. Counts the call immediately (a failed call may still cost money). */
-  reserve(role: string, estimatedInputTokens: number, estimatedInputCostUsd: number): Reservation {
-    const violation = this.#firstViolation(role, estimatedInputTokens, estimatedInputCostUsd);
+  reserve(
+    role: string,
+    estimatedInputTokens: number,
+    estimatedInputCostUsd: number,
+    provider?: string,
+  ): Reservation {
+    const violation = this.#firstViolation(
+      role,
+      provider,
+      estimatedInputTokens,
+      estimatedInputCostUsd,
+    );
     if (violation) throw new BudgetExceededError(violation);
 
-    this.#total.calls += 1;
-    this.#bucket(role).calls += 1;
-    this.#reserved.tokens += estimatedInputTokens;
-    this.#reserved.costUsd += estimatedInputCostUsd;
-    const perRole = this.#reservedFor(role);
-    perRole.tokens += estimatedInputTokens;
-    perRole.costUsd += estimatedInputCostUsd;
-    return { role, tokens: estimatedInputTokens, costUsd: estimatedInputCostUsd };
+    for (const key of this.#keys(role, provider)) {
+      this.#bucket(key).calls += 1;
+      const reserved = this.#reservedFor(key);
+      reserved.tokens += estimatedInputTokens;
+      reserved.costUsd += estimatedInputCostUsd;
+    }
+    return {
+      role,
+      ...(provider ? { provider } : {}),
+      tokens: estimatedInputTokens,
+      costUsd: estimatedInputCostUsd,
+    };
   }
 
   /** Replace the reservation with real usage; returns first-time warnings and exceeded limits. */
   settle(reservation: Reservation, actual: { tokens: number; costUsd: number }): BudgetNotice[] {
     this.#unreserve(reservation);
-    this.#total.tokens += actual.tokens;
-    this.#total.costUsd += actual.costUsd;
-    const bucket = this.#bucket(reservation.role);
-    bucket.tokens += actual.tokens;
-    bucket.costUsd += actual.costUsd;
-    return this.#notices(reservation.role);
+    for (const key of this.#keys(reservation.role, reservation.provider)) {
+      const bucket = this.#bucket(key);
+      bucket.tokens += actual.tokens;
+      bucket.costUsd += actual.costUsd;
+    }
+    return this.#notices(reservation.role, reservation.provider);
   }
 
   /** The call failed before producing usage: drop the reservation (the call count stays). */
@@ -145,75 +165,75 @@ export class BudgetLedger {
   }
 
   snapshot(): BudgetLedgerSnapshot {
+    const total = this.#bucket('run');
+    const group = (prefix: string): Record<string, Bucket> =>
+      Object.fromEntries(
+        [...this.#used]
+          .filter(([key]) => key.startsWith(prefix))
+          .map(([key, bucket]) => [
+            key.slice(prefix.length),
+            { ...bucket, costUsd: round(bucket.costUsd) },
+          ]),
+      );
+    const byProvider = group('provider:');
     return {
-      tokens: this.#total.tokens,
-      costUsd: round(this.#total.costUsd),
-      calls: this.#total.calls,
+      tokens: total.tokens,
+      costUsd: round(total.costUsd),
+      calls: total.calls,
       elapsedMs: this.elapsedMs(),
-      byRole: Object.fromEntries(
-        [...this.#byRole].map(([role, bucket]) => [
-          role,
-          { ...bucket, costUsd: round(bucket.costUsd) },
-        ]),
-      ),
+      byRole: group('role:'),
+      ...(Object.keys(byProvider).length > 0 ? { byProvider } : {}),
       warned: [...this.#warned].sort(),
     };
   }
 
-  #bucket(role: string): Bucket {
-    let bucket = this.#byRole.get(role);
+  #keys(role: string, provider: string | undefined): string[] {
+    return ['run', `role:${role}`, ...(provider ? [`provider:${provider}`] : [])];
+  }
+
+  #bucket(key: string): Bucket {
+    let bucket = this.#used.get(key);
     if (!bucket) {
       bucket = empty();
-      this.#byRole.set(role, bucket);
+      this.#used.set(key, bucket);
     }
     return bucket;
   }
 
-  #reservedFor(role: string): { tokens: number; costUsd: number } {
-    let reserved = this.#reserved.byRole.get(role);
+  #reservedFor(key: string): { tokens: number; costUsd: number } {
+    let reserved = this.#reserved.get(key);
     if (!reserved) {
       reserved = { tokens: 0, costUsd: 0 };
-      this.#reserved.byRole.set(role, reserved);
+      this.#reserved.set(key, reserved);
     }
     return reserved;
   }
 
   #unreserve(reservation: Reservation): void {
-    this.#reserved.tokens -= reservation.tokens;
-    this.#reserved.costUsd -= reservation.costUsd;
-    const perRole = this.#reservedFor(reservation.role);
-    perRole.tokens -= reservation.tokens;
-    perRole.costUsd -= reservation.costUsd;
+    for (const key of this.#keys(reservation.role, reservation.provider)) {
+      const reserved = this.#reservedFor(key);
+      reserved.tokens -= reservation.tokens;
+      reserved.costUsd -= reservation.costUsd;
+    }
   }
 
-  #scopes(role: string): {
-    name: string;
-    limits: BudgetLimits;
-    used: Bucket;
-    reserved: { tokens: number; costUsd: number };
-  }[] {
-    const scopes = [];
-    if (this.#spec.run) {
-      scopes.push({
-        name: 'run',
-        limits: this.#spec.run,
-        used: this.#total,
-        reserved: { tokens: this.#reserved.tokens, costUsd: this.#reserved.costUsd },
-      });
-    }
+  /** Scopes that have configured limits for this call. */
+  #scopes(role: string, provider: string | undefined): { name: string; limits: BudgetLimits }[] {
+    const scopes: { name: string; limits: BudgetLimits }[] = [];
+    if (this.#spec.run) scopes.push({ name: 'run', limits: this.#spec.run });
     const roleLimits = this.#spec.roles[role];
-    if (roleLimits) {
-      scopes.push({
-        name: `role:${role}`,
-        limits: roleLimits,
-        used: this.#bucket(role),
-        reserved: { ...this.#reservedFor(role) },
-      });
-    }
+    if (roleLimits) scopes.push({ name: `role:${role}`, limits: roleLimits });
+    const providerLimits = provider ? this.#spec.providers?.[provider] : undefined;
+    if (providerLimits) scopes.push({ name: `provider:${provider}`, limits: providerLimits });
     return scopes;
   }
 
-  #firstViolation(role: string, tokens: number, costUsd: number): BudgetViolation | undefined {
+  #firstViolation(
+    role: string,
+    provider: string | undefined,
+    tokens: number,
+    costUsd: number,
+  ): BudgetViolation | undefined {
     const wallClockLimit = this.#spec.run?.maxWallClockMs;
     if (wallClockLimit !== undefined && this.elapsedMs() >= wallClockLimit) {
       return {
@@ -223,22 +243,18 @@ export class BudgetLedger {
         consumed: this.elapsedMs(),
       };
     }
-    for (const scope of this.#scopes(role)) {
-      const { limits, used, reserved } = scope;
+    for (const { name, limits } of this.#scopes(role, provider)) {
+      const used = this.#bucket(name);
+      const reserved = this.#reservedFor(name);
       if (limits.maxModelCalls !== undefined && used.calls + 1 > limits.maxModelCalls) {
-        return {
-          scope: scope.name,
-          unit: 'calls',
-          limit: limits.maxModelCalls,
-          consumed: used.calls,
-        };
+        return { scope: name, unit: 'calls', limit: limits.maxModelCalls, consumed: used.calls };
       }
       if (
         limits.maxTokens !== undefined &&
         used.tokens + reserved.tokens + tokens > limits.maxTokens
       ) {
         return {
-          scope: scope.name,
+          scope: name,
           unit: 'tokens',
           limit: limits.maxTokens,
           consumed: used.tokens + reserved.tokens + tokens,
@@ -249,7 +265,7 @@ export class BudgetLedger {
         used.costUsd + reserved.costUsd + costUsd > limits.maxCostUsd
       ) {
         return {
-          scope: scope.name,
+          scope: name,
           unit: 'costUsd',
           limit: limits.maxCostUsd,
           consumed: used.costUsd + reserved.costUsd + costUsd,
@@ -259,22 +275,23 @@ export class BudgetLedger {
     return undefined;
   }
 
-  #notices(role: string): BudgetNotice[] {
+  #notices(role: string, provider: string | undefined): BudgetNotice[] {
     const notices: BudgetNotice[] = [];
-    for (const scope of this.#scopes(role)) {
+    for (const { name, limits } of this.#scopes(role, provider)) {
+      const used = this.#bucket(name);
       const checks: [BudgetViolation['unit'], number | undefined, number][] = [
-        ['tokens', scope.limits.maxTokens, scope.used.tokens],
-        ['calls', scope.limits.maxModelCalls, scope.used.calls],
-        ['costUsd', scope.limits.maxCostUsd, scope.used.costUsd],
+        ['tokens', limits.maxTokens, used.tokens],
+        ['calls', limits.maxModelCalls, used.calls],
+        ['costUsd', limits.maxCostUsd, used.costUsd],
       ];
       for (const [unit, limit, consumed] of checks) {
         if (limit === undefined) continue;
-        const key = `${scope.name}:${unit}`;
+        const key = `${name}:${unit}`;
         if (consumed > limit) {
-          notices.push({ kind: 'exceeded', scope: scope.name, unit, limit, consumed });
+          notices.push({ kind: 'exceeded', scope: name, unit, limit, consumed });
         } else if (consumed >= limit * this.#spec.warnAt && !this.#warned.has(key)) {
           this.#warned.add(key);
-          notices.push({ kind: 'warning', scope: scope.name, unit, limit, consumed });
+          notices.push({ kind: 'warning', scope: name, unit, limit, consumed });
         }
       }
     }

@@ -7,6 +7,8 @@ if (process.argv[2] === 'approver') {
     const {
       executeApproverInit,
       executeApproverList,
+      executeApproverRevoke,
+      formatApproverRevoke,
       formatApproverInit,
       formatApproverList,
       parseApproverArgs,
@@ -17,7 +19,9 @@ if (process.argv[2] === 'approver') {
     console.log(
       parsed.command === 'init'
         ? formatApproverInit(await executeApproverInit({ parsed, root }))
-        : formatApproverList(await executeApproverList({ root })),
+        : parsed.command === 'revoke'
+          ? formatApproverRevoke(await executeApproverRevoke({ parsed, root }))
+          : formatApproverList(await executeApproverList({ root })),
     );
     process.exit(0);
   } catch (error) {

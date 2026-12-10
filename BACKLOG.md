@@ -119,7 +119,7 @@ This does **not** invalidate or roll back the completed authority-neutral A-lane
 - [ ] Split oversized `apps/web` files (`read-model.ts`, `ui.ts`, `server.ts`)
 - [ ] Consolidate near-duplicate packaging gates into one `check:packaging`
 
-## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %89
+## Hedef 1 — Çoklu modelle gerçek yazılım geliştirme (pilot) — ≈ %90
 
 - [x] 1.1 Orkestrasyon çekirdeği (`fh run`)
 - [x] 1.2 Sağlayıcılar: Gemini + doğal Anthropic adaptörü CLI'da bağlı (OpenAI için OpenAI uyumlu uç)

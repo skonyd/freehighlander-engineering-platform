@@ -25,6 +25,17 @@ Before 1.7 a decision hash was a plain `sha256`; any process able to run `fh run
    against the trust store). Unsigned, forged, stale or untrusted decisions are rejected and the node keeps
    waiting. With no trusted approver configured, no decision is accepted (fail-closed).
 
+## Signed overrides and revocation
+
+- **Egress override:** `--allow-remote-egress` now needs `--by <approver>` and the approver's passphrase on an
+  interactive terminal. The signed grant is bound to the workflow hash and data classification, valid for 15
+  minutes, verified against the trust store and recorded in telemetry (`run.started.egressGrant`, or a
+  `policy.decision` event on resume). The runner itself refuses `policyApproved` without that evidence.
+- **Revocation:** `fh approver revoke --id <x> --by <y>` appends a signed revocation. A revoked approver's
+  decisions and grants stop verifying (including past ones); the root cannot be revoked; an approver may
+  retire their own key; an approver revoked earlier cannot revoke others. Commit the file so the change is
+  reviewed and pinned.
+
 ## What this stops
 
 - an agent or script minting an approval by computing the decision hash or editing `state.json`;
@@ -44,11 +55,11 @@ Before 1.7 a decision hash was a plain `sha256`; any process able to run `fh run
   protection / required review on the remote.
 - Same-user malware that can read terminal input (keylogger, pty driving with a known passphrase) defeats any
   local passphrase scheme. Hardware-backed keys / a separate approval device are the next step.
-- Operator flags such as `--allow-remote-egress` are not signed; they are set by whoever invokes the command.
+- Operator overrides other than egress do not exist yet (e.g. there is no budget override).
 
 ## Not yet done
 
 - Remote-anchored pinning (e.g. a signed tag or a hash held outside the working copy).
 
-- Signed operator overrides (egress approval, budget override) and approver revocation.
+- A budget override (human-approved continuation after exhaustion).
 - Hardware key (WebAuthn/PIV) support; enterprise identity stays under ADR-0023.

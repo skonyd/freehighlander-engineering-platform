@@ -23,6 +23,7 @@ kapalı kalır (fail-closed); sağlayıcı hataları ham mesaj sızdırmadan sı
 npm run fh -- run <workflow.yaml|json> --task "<metin>" [seçenekler]
 npm run fh -- approver init --id <ad> [--sponsor <mevcut onaylayıcı>]
 npm run fh -- approver list
+npm run fh -- approver revoke --id <ad> --by <onaylayıcı>
 npm run fh -- run decide <runId> --node <id> [--approve|--deny --by <onaylayıcı>]
 npm run fh -- run resume <runId>
 npm run fh -- run circuits [--reset <providerId>|--reset-all]
@@ -37,7 +38,7 @@ Gerçek bir proje için adım adım: [PILOT kılavuzu](PILOT.md).
 | --- | --- |
 | `--provider mock\|openai-compatible` | Varsayılan `mock`: ağ yok, deterministik |
 | `--base-url <url>` | `openai-compatible` için zorunlu |
-| `--allow-remote-egress` | `INTERNAL` verinin makine dışına çıkması için operatör onayı |
+| `--allow-remote-egress --by <onaylayıcı>` | `INTERNAL` verinin makine dışına çıkması için **imzalı override**: parolanı sorar; grant workflow'a ve veri sınıfına bağlıdır, 15 dk geçerlidir |
 | `--db <yol>` | Varsayılan `.freehighlander/runtime/freehighlander.sqlite` (dashboard ile aynı) |
 | `--json` | Sonucu JSON yazdır |
 
@@ -76,7 +77,7 @@ Desteklenen düğüm türleri: `MODEL`, `GATE`, `HUMAN`, `PARALLEL`, `AGGREGATE`
 Anahtar yalnızca ortam değişkeninden okunur: `FH_PROVIDER_API_KEY_<SAĞLAYICI_ID>` (büyük harf, harf/rakam dışı
 karakterler `_`), yoksa `FH_PROVIDER_API_KEY`. Anahtar eksikse run başlamadan açık bir hata verilir. Barındırılan
 sağlayıcılar (`baseUrl` yoksa ya da yerel olmayan bir uç) **uzak** sayılır: `INTERNAL` veri için egress onayı
-(`--allow-remote-egress`) gerekir, `SECRET` veri asla gönderilmez. Anthropic bağdaştırıcısı metin girdi/çıktı
+(`--allow-remote-egress --by <onaylayıcı>`, imzalı override) gerekir, `SECRET` veri asla gönderilmez. Anthropic bağdaştırıcısı metin girdi/çıktı
 içindir, çıktı üst sınırı `maxOutputTokens` (varsayılan 8192) ile verilir ve istek hataları (400/404/422)
 `malformed_output` sayılır — yani fallback zincirini **ilerletmez**; kredi/kota bitmesi `quota_exhausted` olur.
 
@@ -163,6 +164,7 @@ budget:
   warnAt: 0.8                      # sınırın %80'inde tek seferlik budget.warning
   run:   { maxModelCalls: 20, maxTokens: 200000, maxCostUsd: 2.5, maxWallClockMs: 1800000 }
   roles: { coder: { maxTokens: 120000 } }
+  providers: { claude: { maxModelCalls: 15, maxTokens: 150000 } }   # paid provider capped separately
 roles:
   planner: { model: x, instructions: "...", pricing: { inputPerMTokUsd: 3, outputPerMTokUsd: 15 }, timeoutMs: 120000 }
 bindings:                          # binding'lerde de aynı `pricing` alanı
@@ -186,8 +188,10 @@ bindings:                          # binding'lerde de aynı `pricing` alanı
   `budget: calls=… tokens=… cost=$… elapsed=…` satırı vardır.
 - **İptal:** Ctrl-C yeni düğüm başlatmayı durdurur, çalışanlar biter, run `CANCELLED` olur (çıkış kodu 130) ve
   `fh run resume <runId>` ile kaldığı yerden sürer; ikinci Ctrl-C zorla çıkar.
-- Sonraya kalanlar: sağlayıcı/proje-dönemi kapsamları (kalıcı, run'lar arası), bütçe aşımında insan onayıyla
-  override, çıktı token üst sınırının sağlayıcıya iletilmesi.
+- **Sağlayıcı kapsamı:** `budget.providers.<id>` bir sağlayıcıyı (ör. ücretli Claude) run içinde ayrıca sınırlar;
+  yerel model etkilenmez. `maxCostUsd` kullanılırsa o sağlayıcıdaki **her** binding `pricing` taşımalıdır.
+- Sonraya kalanlar: proje-dönemi kapsamı (kalıcı, run'lar arası), bütçe aşımında insan onayıyla override, çıktı
+  token üst sınırının sağlayıcıya iletilmesi.
 - Demo: `examples/workflows/budgeted-pipeline.yaml`.
 
 ## Yapılandırılmış çıktı ve inceleme kararı (`output`)

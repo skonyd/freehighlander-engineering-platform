@@ -84,6 +84,12 @@ export interface RunWorkflowOptions {
   readonly remote: boolean;
   /** Explicit operator approval for INTERNAL remote egress. Never derived from model output. */
   readonly policyApproved?: boolean;
+  /** Evidence of the signed human override behind `policyApproved` (recorded in telemetry). */
+  readonly egressGrant?: {
+    readonly approverId: string;
+    readonly signedAt: string;
+    readonly expiresAt: string;
+  };
   /** When set, node outputs are written to <artifactDir>/<runId>/<nodeId>.md */
   readonly artifactDir?: string;
   readonly runId?: string;
@@ -137,6 +143,9 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
   const { spec, provider } = options;
   const { workflow } = spec;
   const resume = options.resume;
+  if (options.policyApproved === true && !options.egressGrant) {
+    throw new Error('policyApproved requires the verified egressGrant it was based on');
+  }
   if (resume && resume.workflowHash !== workflow.workflowHash) {
     throw new Error('workflow changed since the run was halted; resume refused');
   }
@@ -308,12 +317,20 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       ),
     });
 
+  if (resume && options.egressGrant) {
+    await emitter.emit('policy.decision', {
+      kind: 'EGRESS_OVERRIDE',
+      outcome: 'ALLOW',
+      ...options.egressGrant,
+    });
+  }
   if (!resume) {
     await emitter.emit('run.started', {
       taskHash: sha256(task),
       provider: provider.id,
       bindingPlans: bindingPlanHashes,
       independence: spec.independence.enforce ? 'ENFORCED' : 'WAIVED',
+      ...(options.egressGrant ? { egressGrant: options.egressGrant } : {}),
       ...(spec.independence.waiverReason
         ? { independenceWaiverReason: spec.independence.waiverReason }
         : {}),
@@ -712,6 +729,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
               node.role as string,
               estimate,
               costOf(attempt.pricing, { inputTokens: estimate, outputTokens: 0 }, estimate),
+              attempt.providerId,
             );
             const remainingMs = ledger.remainingWallClockMs();
             let response;
