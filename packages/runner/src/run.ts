@@ -442,6 +442,23 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
                 output: JSON.stringify({ summary: parsed.summary, written }, null, 2),
               };
             }
+            if (command.action === 'commit') {
+              if (!port.commit)
+                return { ok: false, detail: 'this workspace does not support commits' };
+              await ensureWorkspace(port);
+              const committed = await port.commit({
+                message: command.message,
+                branchPrefix: command.branchPrefix,
+              });
+              return {
+                ok: true,
+                detail: `committed ${committed.paths.length} file(s) on branch ${committed.branch}`,
+                output: JSON.stringify(committed, null, 2),
+              };
+            }
+            // Only `diff` remains. Anything else is a programming error and must fail, never pass.
+            if (command.action !== 'diff')
+              return { ok: false, detail: 'unsupported command action' };
             await ensureWorkspace(port);
             const snapshot = await port.diff();
             const header = [

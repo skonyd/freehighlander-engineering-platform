@@ -90,6 +90,7 @@ export {
   parseChanges,
   validateChangePath,
   type ChangeFile,
+  type CommitResult,
   type CommandAction,
   type CommandResult,
   type ParsedChanges,

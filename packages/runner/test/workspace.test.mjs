@@ -312,7 +312,7 @@ test('COMMAND specs are validated at load time', () => {
   );
   assert.throws(
     bad((r) => (node(r, 'diff').command = { action: 'rm' })),
-    /apply-changes, run or diff/,
+    /apply-changes, run, diff or commit/,
   );
   assert.throws(
     bad((r) => (node(r, 'test').command.id = 'Bad Id!')),
@@ -407,4 +407,142 @@ test('mock provider replays configured JSON for json/changes contracts', async (
     timeoutMs: 1,
   });
   assert.equal(JSON.parse(sample.output).files.length, 1);
+});
+
+const commitFlow = (
+  commit = { action: 'commit', message: 'Add health note', branchPrefix: 'fh/run' },
+) => ({
+  id: 'wf',
+  version: '1.0.0',
+  roles: { coder: { model: 'm', instructions: 'Code.', output: { type: 'changes' } } },
+  nodes: [
+    { id: 'code', kind: 'MODEL', role: 'coder' },
+    { id: 'apply', kind: 'COMMAND', command: { action: 'apply-changes', from: 'code' } },
+    { id: 'diff', kind: 'COMMAND', command: { action: 'diff' } },
+    { id: 'approve', kind: 'HUMAN' },
+    { id: 'commit', kind: 'COMMAND', command: commit },
+  ],
+  edges: [
+    { from: 'code', to: 'apply' },
+    { from: 'apply', to: 'diff' },
+    { from: 'diff', to: 'approve' },
+    { from: 'approve', to: 'commit' },
+  ],
+});
+
+test('commit is only valid after a diff and a HUMAN approval, and its fields are validated', () => {
+  assert.equal(parseRunnableWorkflow(commitFlow()).commands.commit.branchPrefix, 'fh/run');
+  const noHuman = commitFlow();
+  noHuman.nodes = noHuman.nodes.filter((n) => n.id !== 'approve');
+  noHuman.edges = [
+    { from: 'code', to: 'apply' },
+    { from: 'apply', to: 'diff' },
+    { from: 'diff', to: 'commit' },
+  ];
+  assert.throws(() => parseRunnableWorkflow(noHuman), /must come after a HUMAN approval node/);
+  const noDiff = commitFlow();
+  noDiff.nodes = noDiff.nodes.filter((n) => n.id !== 'diff');
+  noDiff.edges = [
+    { from: 'code', to: 'apply' },
+    { from: 'apply', to: 'approve' },
+    { from: 'approve', to: 'commit' },
+  ];
+  assert.throws(() => parseRunnableWorkflow(noDiff), /must come after a diff node/);
+  for (const [override, pattern] of [
+    [{ action: 'commit', message: 'x' }, /3-200 characters/],
+    [{ action: 'commit', message: 'a\nb c' }, /3-200 characters/],
+    [{ action: 'commit', message: 'x'.repeat(201) }, /3-200 characters/],
+    [{ action: 'commit', message: 'fine message', branchPrefix: '../x' }, /safe branch prefix/],
+    [{ action: 'commit', message: 'fine message', branchPrefix: 'a/' }, /safe branch prefix/],
+    [{ action: 'commit', message: 'fine message', branchPrefix: 'a b' }, /safe branch prefix/],
+    [{ action: 'commit' }, /message must be a non-empty string/],
+  ]) {
+    assert.throws(() => parseRunnableWorkflow(commitFlow(override)), pattern);
+  }
+  assert.equal(
+    parseRunnableWorkflow(commitFlow({ action: 'commit', message: 'ok msg' })).commands.commit
+      .branchPrefix,
+    'fh/run',
+  );
+});
+
+test('commit runs through the port after approval and records the result; unsupported ports fail', async () => {
+  const parsed = parseRunnableWorkflow(commitFlow());
+  const committed = {
+    branch: 'fh/run/abcd1234',
+    headRevision: 'c'.repeat(40),
+    paths: ['src/a.ts'],
+  };
+  const provider = coderProvider(changes([{ path: 'src/a.ts', content: 'x' }]));
+  const approveAndResume = async (workspace) => {
+    const base = {
+      spec: parsed,
+      task: 't',
+      provider,
+      sink: new InMemoryEventSink(),
+      dataPolicy,
+      remote: false,
+      workspace,
+    };
+    const first = await runWorkflow(base);
+    assert.equal(first.status, 'HUMAN_REQUIRED');
+    assert.ok(
+      !workspace.calls.some((c) => c[0] === 'commit'),
+      'nothing is committed before the human decision',
+    );
+    const request = buildNodeApprovalRequest({
+      runId: first.state.runId,
+      workflowHash: first.state.workflowHash,
+      bindingPlanHashes: first.state.bindingPlanHashes,
+      riskTier: parsed.riskTier,
+      nodeId: 'approve',
+      upstream: [{ id: 'diff', text: first.state.outputs.diff }],
+    });
+    return runWorkflow({
+      ...base,
+      resume: withDecision(
+        first.state,
+        'approve',
+        recordOperatorDecision(request, 'me', 'APPROVE'),
+      ),
+    });
+  };
+
+  const port = fakePort({
+    commit: async (input) => {
+      port.calls.push(['commit', input]);
+      return committed;
+    },
+  });
+  const resumed = await approveAndResume(port);
+  assert.equal(resumed.status, 'COMPLETED');
+  assert.deepEqual(port.calls.find((c) => c[0] === 'commit')[1], {
+    message: 'Add health note',
+    branchPrefix: 'fh/run',
+  });
+  assert.deepEqual(JSON.parse(resumed.state.outputs.commit), committed);
+  assert.equal(
+    resumed.nodes.find((n) => n.nodeId === 'commit').detail,
+    'committed 1 file(s) on branch fh/run/abcd1234',
+  );
+
+  const unsupported = await approveAndResume(fakePort());
+  assert.equal(unsupported.status, 'FAILED');
+  assert.match(
+    unsupported.nodes.find((n) => n.nodeId === 'commit').detail,
+    /does not support commits/,
+  );
+
+  const denied = await approveAndResume(
+    fakePort({
+      commit: async () => {
+        throw new Error('GIT_WRITE capability is not active');
+      },
+    }),
+  );
+  assert.equal(denied.status, 'FAILED');
+  assert.match(
+    denied.nodes.find((n) => n.nodeId === 'commit').detail,
+    /GIT_WRITE capability is not active/,
+  );
 });

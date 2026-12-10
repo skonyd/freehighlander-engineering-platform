@@ -92,7 +92,9 @@ git -C /yol/hedef-repo apply --check .../change.patch && git -C /yol/hedef-repo 
 npm run fh -- run cleanup <runId>                 # worktree'yi kaldırır
 ```
 
-Patch'i commit etmek senin kararındır (otomatik commit yok).
+Patch'i commit etmek senin kararındır. İstersen workflow'a kapılı `commit` düğümü ekleyebilirsin
+(`examples/workflows/code-change-commit.yaml`): `GIT_WRITE` yetkisini bilinçli olarak açman ve `git_author`
+tanımlaman gerekir; sonuç yerel bir dala yazılır, push edilmez.
 
 ## Sorun giderme
 

@@ -12,6 +12,10 @@ commands:
 
 inherited_env: [PATH]
 
+# Identity for commits made by `commit` nodes (those also need the GIT_WRITE capability to be ACTIVE;
+# it is default-deny and enabled by you through the authority UI). Uncomment to allow commit nodes:
+# git_author: { name: "FreeHighlander", email: "fh@example.com" }
+
 # The most a run may change in the workspace. Violations fail the `diff` node (fail-closed).
 change_budget:
   allowedPathPrefixes: []            # empty = any path that is not forbidden
