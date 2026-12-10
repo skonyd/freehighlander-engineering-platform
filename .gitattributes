@@ -1,0 +1,11 @@
+# Line endings: LF in the repository and in every checkout (Windows included), so formatters and
+# hash/diff based checks behave the same on all platforms.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.pdf binary
+*.sqlite binary
