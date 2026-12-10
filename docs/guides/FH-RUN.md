@@ -478,6 +478,12 @@ read-only sandbox), and grants `providers.<id>.mode: worktree-read` in `repo-acc
 - A provider without a `worktree_read_args` profile refuses the call; `fh run check` reports it before the run.
 - Not yet: write access / git for the provider (`worktree-write`), planned.
 
+### Viewing repository access: `fh dashboard`
+
+`fh dashboard` starts the read-only dashboard (default `127.0.0.1:4310`, `FREEHIGHLANDER_PORT` to change) with a
+`/repo-access` page and `/api/repo-access` JSON: the effective per-provider modes, limits, and the signed change
+log with its verification status. The dashboard cannot change anything; changes stay a signed CLI decision.
+
 ### Retrying a failed role
 
 `fh run reassign <runId> --role <role> --reason "..."` without `--to` keeps the role's current bindings and only

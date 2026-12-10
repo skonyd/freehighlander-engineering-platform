@@ -36,6 +36,27 @@ if (process.argv[2] === 'memory') {
   }
 }
 
+if (process.argv[2] === 'dashboard') {
+  try {
+    const web = await import('../apps/web/dist/index.js');
+    const { createRepoAccessModule } = await import('./project/lib/fh-dashboard.mjs');
+    const { findRepoRoot } = await import('./project/lib/state.mjs');
+    const root = await findRepoRoot();
+    const started = await web.startDashboardServer({
+      modules: [createRepoAccessModule({ root, web })],
+    });
+    console.log(
+      `FreeHighlander dashboard (read-only): ${started.url}  (repo access: ${started.url}/repo-access)`,
+    );
+  } catch (error) {
+    console.error(
+      `FreeHighlander fh dashboard FAIL: ${error instanceof Error ? error.message : error}`,
+    );
+    process.exit(1);
+  }
+  await new Promise(() => {}); // keep serving; the open server holds the event loop
+}
+
 if (process.argv[2] === 'repo-access') {
   try {
     const access = await import('./project/lib/fh-repo-access.mjs');
