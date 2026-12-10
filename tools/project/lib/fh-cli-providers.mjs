@@ -62,6 +62,14 @@ export async function loadCliRegistry(root) {
       ...(value.format ? { format: value.format } : {}),
       executable: value.executable,
       args: strings(value.args, `cli provider ${id}: args`),
+      ...(value.worktree_write_args === undefined
+        ? {}
+        : {
+            worktreeWriteArgs: strings(
+              value.worktree_write_args,
+              `cli provider ${id}: worktree_write_args`,
+            ),
+          }),
       ...(value.worktree_read_args === undefined
         ? {}
         : {
@@ -92,6 +100,7 @@ export function cliProvider(id, definition, registry, env) {
       executable: entry.executable,
       args: entry.args,
       ...(entry.worktreeReadArgs ? { worktreeReadArgs: entry.worktreeReadArgs } : {}),
+      ...(entry.worktreeWriteArgs ? { worktreeWriteArgs: entry.worktreeWriteArgs } : {}),
       trailingArgs: entry.trailingArgs,
       envAllowlist: entry.env,
       ...(entry.format ? { format: entry.format } : {}),

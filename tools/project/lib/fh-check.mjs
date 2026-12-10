@@ -13,7 +13,11 @@ import {
   evaluateProviderEgress,
   parseDataPolicyYaml,
 } from '../../../packages/governance/dist/index.js';
-import { openFileCircuitStore, readRunState } from '../../../packages/runner/dist/index.js';
+import {
+  REPO_ACCESS_RANK as RANK,
+  openFileCircuitStore,
+  readRunState,
+} from '../../../packages/runner/dist/index.js';
 import { committedTrustRoot, loadTrust } from './fh-approver.mjs';
 import { isLocalEndpoint, loadWorkflowFile, providerApiKey } from './fh-run.mjs';
 import { createMemoryPort } from './fh-memory.mjs';
@@ -235,7 +239,8 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
     const access = repoAccessFor(await loadRepoAccessPolicy(root));
     const cliRegistry = await loadCliRegistry(root);
     for (const nodeId of Object.keys(spec.repoContexts)) {
-      const role = spec.roles[workflow.nodes.find((node) => node.id === nodeId)?.role];
+      const roleName = workflow.nodes.find((node) => node.id === nodeId)?.role;
+      const role = spec.roles[roleName];
       const providerIds = role?.bindings?.length
         ? role.bindings.map((id) => spec.bindings[id]?.provider)
         : [undefined];
@@ -245,15 +250,21 @@ export async function executeFhCheck({ parsed, root, env = process.env, health =
           definition?.type === 'cli' && definition.cli ? definition.cli : (providerId ?? 'default');
         const wantedMode = spec.repoContexts[nodeId].mode;
         const granted = access(key);
-        if (wantedMode === 'worktree-read' ? granted !== 'worktree-read' : granted === 'none') {
+        if ((RANK[granted] ?? 0) < RANK[wantedMode]) {
           errors.push(
             `node ${nodeId}: provider "${key}" may not receive ${wantedMode} repository access (set providers.${key}.mode: ${wantedMode} in .freehighlander/repo-access.yaml)`,
           );
-        } else if (wantedMode === 'worktree-read') {
+        } else if (wantedMode === 'worktree-read' || wantedMode === 'worktree-write') {
           const entry = cliRegistry[definition?.cli ?? ''];
-          if (definition?.type !== 'cli' || !entry?.worktreeReadArgs) {
+          const field = wantedMode === 'worktree-write' ? 'worktreeWriteArgs' : 'worktreeReadArgs';
+          if (definition?.type !== 'cli' || !entry?.[field]) {
             errors.push(
-              `node ${nodeId}: provider "${key}" has no worktree_read_args profile in .freehighlander/cli-providers.yaml`,
+              `node ${nodeId}: provider "${key}" has no ${wantedMode === 'worktree-write' ? 'worktree_write_args' : 'worktree_read_args'} profile in .freehighlander/cli-providers.yaml`,
+            );
+          }
+          if (wantedMode === 'worktree-write' && spec.roles[roleName]?.output?.type !== 'changes') {
+            errors.push(
+              `node ${nodeId}: worktree-write needs the role to declare output: { type: changes }`,
             );
           }
         }

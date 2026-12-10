@@ -191,3 +191,75 @@ test('worktree-read is an accepted operator mode', () => {
   assert.equal(repoAccessFor(parsed)('claude-code'), 'worktree-read');
   assert.equal(parsed.limits.workspaceMaxFiles, 3);
 });
+
+test('the writable export collects only real edits and refuses deletions, symlinks, secrets and protected paths', async () => {
+  const repo = fixture();
+  try {
+    const port = createRepoContextPort({ repo, policy });
+    const edit = async (change) => {
+      const work = await port.openWritableWorkspace();
+      try {
+        assert.ok(existsSync(path.join(work.dir, 'src/a.ts')));
+        assert.equal(
+          statSync(path.join(work.dir, 'src/a.ts')).mode & 0o200
+            ? true
+            : process.platform === 'win32',
+          true,
+          'writable',
+        );
+        await change(work.dir);
+        return await work.collectChanges();
+      } finally {
+        await work.release();
+      }
+    };
+    const ok = JSON.parse(
+      await edit(async (dir) => {
+        writeFileSync(path.join(dir, 'src/a.ts'), 'export const a = 2;\n');
+        mkdirSync(path.join(dir, 'src/new'), { recursive: true });
+        writeFileSync(path.join(dir, 'src/new/b.ts'), 'export const b = 1;\n');
+      }),
+    );
+    assert.deepEqual(
+      ok.files.map((f) => f.path),
+      ['src/a.ts', 'src/new/b.ts'],
+    );
+    assert.equal(ok.files[0].content, 'export const a = 2;\n');
+    await assert.rejects(
+      edit(async () => undefined),
+      /no files were added or changed/,
+    );
+    await assert.rejects(
+      edit(async (dir) => rmSync(path.join(dir, 'src/a.ts'))),
+      /deleting files is not supported/,
+    );
+    await assert.rejects(
+      edit(async (dir) => writeFileSync(path.join(dir, '.env'), 'X=1\n')),
+      /protected path/,
+    );
+    await assert.rejects(
+      edit(async (dir) => writeFileSync(path.join(dir, 'src/big.ts'), 'x')),
+      /protected path/,
+      'a path the export left out (too large/secret) cannot be recreated',
+    );
+    await assert.rejects(
+      edit(async (dir) => {
+        mkdirSync(path.join(dir, '.git'));
+        writeFileSync(path.join(dir, '.git/config'), 'x');
+      }),
+      /protected path/,
+    );
+    await assert.rejects(
+      edit(async (dir) =>
+        writeFileSync(path.join(dir, 'src/s.ts'), 'const k = "-----BEGIN PRIVATE KEY-----";\n'),
+      ),
+      /secret/,
+    );
+    await assert.rejects(
+      edit(async (dir) => writeFileSync(path.join(dir, 'src/bin.dat2'), Buffer.from([0, 1, 2]))),
+      /binary/,
+    );
+  } finally {
+    rmSync(repo, { recursive: true, force: true });
+  }
+});

@@ -59,6 +59,7 @@ import type { DecisionVerification } from './approvers.js';
 import { parseChanges, type CommandAction, type WorkspacePort } from './workspace.js';
 import { renderMemoryBlock, selectMemory, type MemoryPort } from './memory.js';
 import {
+  REPO_ACCESS_RANK,
   renderRepoContextBlock,
   renderWorkspaceNotice,
   type RepoAccessPolicy,
@@ -443,6 +444,9 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
     readonly packetKey: string;
     /** Directory of the read-only repository export a `worktree-read` node's tools may explore. */
     readonly readOnlyWorkspace?: string;
+    /** Scratch copy a `worktree-write` node's tools may edit; `collectWorkspace` turns it into the reply. */
+    readonly writableWorkspace?: string;
+    readonly collectWorkspace?: () => Promise<string>;
   }
   type RoleCallResult =
     | {
@@ -568,6 +572,7 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
               logicalRole: call.roleName,
               input: currentInput,
               ...(call.readOnlyWorkspace ? { readOnlyWorkspace: call.readOnlyWorkspace } : {}),
+              ...(call.writableWorkspace ? { writableWorkspace: call.writableWorkspace } : {}),
               model: attempt.model,
               ...(attempt.effort ? { effort: attempt.effort } : {}),
               timeoutMs: Math.max(
@@ -602,11 +607,20 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
             );
           }
           usage = addUsage(usage, response.usage);
+          let answer = response.output;
+          if (call.collectWorkspace) {
+            // The reply is what the tool changed in its scratch copy, not what it said.
+            try {
+              answer = await call.collectWorkspace();
+            } catch (error) {
+              throw new StructuredOutputError([(error as Error).message], repairs);
+            }
+          }
           if (!schema || !outputSpec) {
-            produced = { text: response.output, repairs, ...(usage ? { usage } : {}) };
+            produced = { text: answer, repairs, ...(usage ? { usage } : {}) };
             break;
           }
-          const parsed = parseStructuredReply(response.output, schema);
+          const parsed = parseStructuredReply(answer, schema);
           if (parsed.ok) {
             produced = {
               text: parsed.normalized,
@@ -992,7 +1006,9 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
       const key =
         definition?.type === 'cli' && definition.cli ? definition.cli : (providerId ?? 'default');
       const mode = options.repoAccess ? options.repoAccess(key) : 'none';
-      const allowed = wanted.mode === 'worktree-read' ? mode === 'worktree-read' : mode !== 'none';
+      const allowed =
+        (REPO_ACCESS_RANK[mode as keyof typeof REPO_ACCESS_RANK] ?? 0) >=
+        REPO_ACCESS_RANK[wanted.mode];
       if (!allowed) {
         return {
           ok: false,
@@ -1000,19 +1016,29 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         };
       }
     }
-    if (wanted.mode === 'worktree-read') {
-      if (!options.repoContext.openReadOnlyWorkspace) {
+    if (wanted.mode === 'worktree-write' && role?.output?.type !== 'changes') {
+      return {
+        ok: false,
+        detail: 'worktree-write needs the node role to declare output: { type: changes }',
+      };
+    }
+    if (wanted.mode === 'worktree-read' || wanted.mode === 'worktree-write') {
+      const open =
+        wanted.mode === 'worktree-write'
+          ? options.repoContext.openWritableWorkspace?.bind(options.repoContext)
+          : options.repoContext.openReadOnlyWorkspace?.bind(options.repoContext);
+      if (!open) {
         return {
           ok: false,
-          detail: 'worktree-read is requested but the repo context port cannot export a workspace',
+          detail: `${wanted.mode} is requested but the repo context port cannot export a workspace`,
         };
       }
-      const workspace = await options.repoContext.openReadOnlyWorkspace();
+      const workspace = await open();
       await emitter.emit(
         'context.packet.built',
         {
           nodeId,
-          kind: 'repo-worktree',
+          kind: wanted.mode === 'worktree-write' ? 'repo-worktree-write' : 'repo-worktree',
           revision: workspace.revision,
           treeHash: workspace.treeHash,
           files: workspace.files,
@@ -1022,7 +1048,11 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
         },
         nodeMeta,
       );
-      return { ok: true, block: renderWorkspaceNotice(workspace, wanted.paths), workspace };
+      return {
+        ok: true,
+        block: renderWorkspaceNotice(workspace, wanted.paths, wanted.mode === 'worktree-write'),
+        workspace,
+      };
     }
     const selection = await options.repoContext.read({
       paths: wanted.paths,
@@ -1701,7 +1731,14 @@ export async function runWorkflow(options: RunWorkflowOptions): Promise<RunResul
           role,
           input,
           packetKey: `${runId}:${node.id}`,
-          ...(repoContext.workspace ? { readOnlyWorkspace: repoContext.workspace.dir } : {}),
+          ...(repoContext.workspace
+            ? spec.repoContexts[node.id]?.mode === 'worktree-write'
+              ? {
+                  writableWorkspace: repoContext.workspace.dir,
+                  collectWorkspace: () => repoContext.workspace!.collectChanges!(),
+                }
+              : { readOnlyWorkspace: repoContext.workspace.dir }
+            : {}),
         });
       } finally {
         await repoContext.workspace?.release();

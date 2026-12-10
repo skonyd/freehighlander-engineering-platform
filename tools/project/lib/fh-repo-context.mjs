@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
@@ -10,7 +10,7 @@ import { sha256Hex } from '../../../packages/runner/dist/index.js';
 import { scanTextForSecrets, trackedEnvFileViolation } from './secret-scan.mjs';
 
 const execFileAsync = promisify(execFile);
-const MODES = new Set(['none', 'snapshot', 'worktree-read']);
+const MODES = new Set(['none', 'snapshot', 'worktree-read', 'worktree-write']);
 const PROVIDER_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{1,127}$/;
 
 export const DEFAULT_REPO_ACCESS = Object.freeze({
@@ -35,14 +35,16 @@ export function parseRepoAccessPolicy(text) {
   if (doc.schema_version !== 1) throw new Error('repo-access.yaml: schema_version must be 1');
   const defaultMode = String(doc.default?.mode ?? 'none');
   if (!MODES.has(defaultMode))
-    throw new Error('repo-access.yaml: default.mode must be none|snapshot|worktree-read');
+    throw new Error(
+      'repo-access.yaml: default.mode must be none|snapshot|worktree-read|worktree-write',
+    );
   const providers = {};
   for (const [key, value] of Object.entries(doc.providers ?? {})) {
     if (!PROVIDER_KEY.test(key)) throw new Error(`repo-access.yaml: invalid provider key "${key}"`);
     const mode = String(value?.mode ?? 'none');
     if (!MODES.has(mode)) {
       throw new Error(
-        `repo-access.yaml: providers.${key}.mode must be none|snapshot|worktree-read`,
+        `repo-access.yaml: providers.${key}.mode must be none|snapshot|worktree-read|worktree-write`,
       );
     }
     providers[key] = mode;
@@ -85,6 +87,112 @@ const git = async (repo, args, options = {}) =>
     })
   ).stdout;
 
+async function exportWorkspace({ repo, policy, writable }) {
+  const revision = (await git(repo, ['rev-parse', '--verify', 'HEAD'])).toString('utf8').trim();
+  const tracked = (await git(repo, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']))
+    .toString('utf8')
+    .split('\0')
+    .filter(Boolean)
+    .sort();
+  const dir = await mkdtemp(path.join(tmpdir(), writable ? 'fh-repo-work-' : 'fh-repo-export-'));
+  const manifest = [];
+  const hashes = new Map();
+  const left = new Set();
+  let bytes = 0;
+  let omitted = 0;
+  try {
+    for (const file of tracked) {
+      if (manifest.length >= policy.limits.workspaceMaxFiles || isDenied(file, policy.deny)) {
+        omitted += 1;
+        left.add(file);
+        continue;
+      }
+      const raw = await git(repo, ['cat-file', 'blob', `HEAD:${file}`]);
+      if (
+        raw.includes(0) ||
+        raw.length > policy.limits.workspaceMaxFileBytes ||
+        bytes + raw.length > policy.limits.workspaceMaxBytes ||
+        scanTextForSecrets(raw.toString('utf8'), file).length > 0
+      ) {
+        omitted += 1;
+        left.add(file);
+        continue;
+      }
+      const target = path.join(dir, ...file.split('/'));
+      await mkdir(path.dirname(target), { recursive: true });
+      await writeFile(target, raw);
+      if (!writable) await chmod(target, 0o444).catch(() => undefined);
+      bytes += raw.length;
+      const hash = sha256Hex(raw.toString('utf8'));
+      hashes.set(file, hash);
+      manifest.push(`${file}\0${hash}`);
+    }
+  } catch (error) {
+    await rm(dir, { recursive: true, force: true });
+    throw error;
+  }
+  const handle = {
+    dir,
+    revision,
+    treeHash: sha256Hex(manifest.join('\n')),
+    files: manifest.length,
+    bytes,
+    omitted,
+    release: () => rm(dir, { recursive: true, force: true, maxRetries: 3 }),
+  };
+  if (writable) {
+    handle.collectChanges = () => collectChanges({ dir, hashes, left, policy });
+  }
+  return handle;
+}
+
+/** Walks the scratch copy and returns the added/changed files as a `changes` JSON document. */
+async function collectChanges({ dir, hashes, left, policy }) {
+  const files = [];
+  const seen = new Set();
+  const walk = async (relative) => {
+    for (const entry of await readdir(path.join(dir, relative), { withFileTypes: true })) {
+      const rel = relative ? `${relative}/${entry.name}` : entry.name;
+      const info = await lstat(path.join(dir, rel));
+      if (info.isSymbolicLink()) throw new Error(`symlink "${rel}" is not accepted`);
+      if (info.isDirectory()) {
+        await walk(rel);
+        continue;
+      }
+      if (!info.isFile()) throw new Error(`"${rel}" is not a regular file`);
+      seen.add(rel);
+      const raw = await readFile(path.join(dir, rel));
+      const hash = sha256Hex(raw.toString('utf8'));
+      if (hashes.get(rel) === hash) continue;
+      if (hashes.has(rel)) {
+        // an edit of an exported file
+      } else if (isDenied(rel, policy.deny) || left.has(rel)) {
+        throw new Error(`"${rel}" is a protected path and cannot be written`);
+      }
+      if (raw.includes(0)) throw new Error(`"${rel}" is binary`);
+      if (raw.length > policy.limits.workspaceMaxFileBytes)
+        throw new Error(`"${rel}" is too large`);
+      if (scanTextForSecrets(raw.toString('utf8'), rel).length > 0) {
+        throw new Error(`"${rel}" looks like it contains a secret`);
+      }
+      files.push({ path: rel, content: raw.toString('utf8') });
+    }
+  };
+  await walk('');
+  const deleted = [...hashes.keys()].filter((file) => !seen.has(file));
+  if (deleted.length > 0) {
+    throw new Error(
+      `deleting files is not supported (${deleted.length}: ${deleted.slice(0, 3).join(', ')})`,
+    );
+  }
+  if (files.length === 0) throw new Error('no files were added or changed');
+  files.sort((a, b) => (a.path < b.path ? -1 : 1));
+  return JSON.stringify({
+    summary: `Edits made in an isolated scratch copy: ${files.length} file(s) added or changed.`,
+    files,
+  });
+}
+
 function isDenied(file, deny) {
   const normalized = file.replaceAll('\\', '/');
   const base = normalized.split('/').pop();
@@ -110,58 +218,13 @@ export function createRepoContextPort({ repo, policy }) {
      * tools. Same filters as snapshots (denied paths, secret patterns, binaries, size caps), so nothing
      * the snapshot would refuse can be read this way either; no `.git`, files made read-only.
      */
-    async openReadOnlyWorkspace() {
-      const revision = (await git(repo, ['rev-parse', '--verify', 'HEAD'])).toString('utf8').trim();
-      const tracked = (await git(repo, ['ls-tree', '-r', '-z', '--name-only', 'HEAD']))
-        .toString('utf8')
-        .split('\0')
-        .filter(Boolean)
-        .sort();
-      const dir = await mkdtemp(path.join(tmpdir(), 'fh-repo-export-'));
-      const manifest = [];
-      let bytes = 0;
-      let omitted = 0;
-      try {
-        for (const file of tracked) {
-          if (manifest.length >= policy.limits.workspaceMaxFiles) {
-            omitted += 1;
-            continue;
-          }
-          if (isDenied(file, policy.deny)) {
-            omitted += 1;
-            continue;
-          }
-          const raw = await git(repo, ['cat-file', 'blob', `HEAD:${file}`]);
-          if (
-            raw.includes(0) ||
-            raw.length > policy.limits.workspaceMaxFileBytes ||
-            bytes + raw.length > policy.limits.workspaceMaxBytes ||
-            scanTextForSecrets(raw.toString('utf8'), file).length > 0
-          ) {
-            omitted += 1;
-            continue;
-          }
-          const target = path.join(dir, ...file.split('/'));
-          await mkdir(path.dirname(target), { recursive: true });
-          await writeFile(target, raw);
-          await chmod(target, 0o444).catch(() => undefined);
-          bytes += raw.length;
-          manifest.push(`${file}\0${sha256Hex(raw.toString('utf8'))}`);
-        }
-      } catch (error) {
-        await rm(dir, { recursive: true, force: true });
-        throw error;
-      }
-      return {
-        dir,
-        revision,
-        treeHash: sha256Hex(manifest.join('\n')),
-        files: manifest.length,
-        bytes,
-        omitted,
-        release: () => rm(dir, { recursive: true, force: true, maxRetries: 3 }),
-      };
-    },
+    openReadOnlyWorkspace: () => exportWorkspace({ repo, policy, writable: false }),
+
+    /**
+     * Same filtered export, but editable: what the tool adds or changes is collected as a `changes`
+     * document (`collectChanges`). Nothing is ever written back to the repository by this port.
+     */
+    openWritableWorkspace: () => exportWorkspace({ repo, policy, writable: true }),
 
     async read({ paths, maxBytes }) {
       const revision = (await git(repo, ['rev-parse', '--verify', 'HEAD'])).toString('utf8').trim();

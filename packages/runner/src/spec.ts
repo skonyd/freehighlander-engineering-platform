@@ -598,8 +598,10 @@ function parseRepoContextSpec(raw: unknown, nodeId: string): RepoContextSpec {
     }
   }
   const mode = String(context.mode ?? 'snapshot') as RepoContextKind;
-  if (mode !== 'snapshot' && mode !== 'worktree-read') {
-    throw new Error(`nodes[${nodeId}].repoContext.mode must be snapshot or worktree-read`);
+  if (mode !== 'snapshot' && mode !== 'worktree-read' && mode !== 'worktree-write') {
+    throw new Error(
+      `nodes[${nodeId}].repoContext.mode must be snapshot, worktree-read or worktree-write`,
+    );
   }
   const entries = asArray(context.paths ?? [], `nodes[${nodeId}].repoContext.paths`).map(
     (entry, index) => {

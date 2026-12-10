@@ -1,0 +1,1 @@
+{"seq":1,"prev":"genesis","provider":"codex","from":"worktree-read","to":"worktree-write","reason":"pilot: Codex edits an isolated scratch copy, harness collects the changes","approverId":"demo","at":"2026-12-10T19:29:17.815Z","signature":"4+V4VOKW0CUoeLoC/Nr47rcPA7vK7VAwoN/pT2Yx3Ko4DoG3cgN8EJ2rBL2jQEIMVtccBKciqdAXxI8UhJhBAg=="}

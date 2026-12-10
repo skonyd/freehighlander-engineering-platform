@@ -21,7 +21,7 @@ export async function buildRepoAccessView(root) {
       status: r.status,
     })),
     changeCommand:
-      'fh repo-access set <provider> <none|snapshot|worktree-read> --by <approver> --reason "<why>"',
+      'fh repo-access set <provider> <none|snapshot|worktree-read|worktree-write> --by <approver> --reason "<why>"',
   };
 }
 

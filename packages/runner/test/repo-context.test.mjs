@@ -259,7 +259,87 @@ test('a snapshot node accepts a provider that is granted worktree-read; modes ar
   assert.deepEqual(Object.values(parsed.repoContexts)[0].paths, []);
   assert.throws(
     () => parseRunnableWorkflow(workflow({ mode: 'write' })),
-    /must be snapshot or worktree-read/,
+    /must be snapshot, worktree-read or worktree-write/,
   );
   assert.throws(() => parseRunnableWorkflow(workflow({ paths: [] })), /needs 1-40 entries/);
+});
+
+const changesWorkflow = (repoContext, output = { type: 'changes' }) => ({
+  ...workflow(repoContext),
+  roles: { coder: { bindings: ['b-alpha'], instructions: 'Write code.', output } },
+});
+
+test('worktree-write replaces the reply with the collected changes and releases the scratch copy', async () => {
+  const exported = handle();
+  let collected = 0;
+  exported.value.collectChanges = async () => {
+    collected += 1;
+    return JSON.stringify({ summary: 'edited', files: [{ path: 'src/a.ts', content: 'x' }] });
+  };
+  const seen = [];
+  const adapter = {
+    id: 'alpha',
+    capabilities: () => new Set(),
+    health: async () => ({ available: true }),
+    invoke: async (request) => {
+      seen.push(request);
+      return { output: 'I changed things, trust me', model: request.model };
+    },
+  };
+  const result = await runWorkflow({
+    ...base({ alpha: adapter }),
+    spec: parseRunnableWorkflow(changesWorkflow({ mode: 'worktree-write' })),
+    repoContext: { read: async () => SELECTION, openWritableWorkspace: async () => exported.value },
+    repoAccess: () => 'worktree-write',
+  });
+  assert.equal(result.status, 'COMPLETED');
+  assert.equal(seen[0].writableWorkspace, '/tmp/fh-export');
+  assert.equal(seen[0].readOnlyWorkspace, undefined);
+  assert.match(seen[0].input, /scratch copy of the repository/);
+  assert.equal(collected, 1);
+  assert.match(result.state.outputs.code, /"path": "src[/]a.ts"/);
+  assert.doesNotMatch(result.state.outputs.code, /trust me/);
+  assert.equal(exported.calls.released, 1);
+});
+
+test('worktree-write needs the grant, a changes role, a port that can export, and collectable edits', async () => {
+  const exported = handle();
+  exported.value.collectChanges = async () => {
+    throw new Error('deleting files is not supported (1: src/a.ts)');
+  };
+  const run = (extra) =>
+    runWorkflow({
+      ...base({ alpha: spy('alpha') }),
+      spec: parseRunnableWorkflow(changesWorkflow({ mode: 'worktree-write' }, extra.output)),
+      repoContext: extra.port ?? {
+        read: async () => SELECTION,
+        openWritableWorkspace: async () => exported.value,
+      },
+      repoAccess: () => extra.grant,
+    });
+  const weak = await run({ grant: 'worktree-read' });
+  assert.match(weak.nodes[0].detail, /not allowed worktree-write repository access/);
+  const text = await run({ grant: 'worktree-write', output: { type: 'text' } });
+  assert.match(text.nodes[0].detail, /needs the node role to declare output/);
+  const noPort = await run({ grant: 'worktree-write', port: { read: async () => SELECTION } });
+  assert.match(noPort.nodes[0].detail, /cannot export a workspace/);
+  const bad = await run({ grant: 'worktree-write' });
+  assert.equal(bad.status, 'FAILED');
+  assert.match(bad.nodes[0].detail, /deleting files is not supported/);
+  assert.equal(
+    exported.calls.released,
+    1,
+    'the scratch copy is removed even when collection fails',
+  );
+});
+
+test('a stronger grant covers weaker requests', async () => {
+  const adapter = spy('alpha');
+  const result = await runWorkflow({
+    ...base({ alpha: adapter }),
+    spec: parseRunnableWorkflow(workflow({ paths: ['src/'] })),
+    repoContext: { read: async () => SELECTION },
+    repoAccess: () => 'worktree-write',
+  });
+  assert.equal(result.status, 'COMPLETED');
 });

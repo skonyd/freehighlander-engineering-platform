@@ -253,3 +253,38 @@ test('a provider without a read-only profile refuses a workspace instead of igno
     /no worktree_read_args/,
   );
 });
+
+test('a writable workspace uses the write profile and cwd; a provider without one refuses; two workspaces are refused', async () => {
+  const { env } = await fake(
+    `console.log(JSON.stringify({a:process.argv.slice(2),cwd:process.cwd()}));`,
+  );
+  const workspace = await mkdtemp(path.join(tmpdir(), 'fake-ww-'));
+  const adapter = new CliProviderAdapter('t', {
+    executable: 'faketool',
+    args: ['--normal'],
+    worktreeReadArgs: ['--read'],
+    worktreeWriteArgs: ['--write-profile'],
+    env,
+  });
+  const out = JSON.parse(
+    (await adapter.invoke({ ...request, writableWorkspace: workspace })).output,
+  );
+  assert.deepEqual(out.a, ['--write-profile']);
+  assert.equal(
+    out.cwd.toLowerCase(),
+    (await import('node:fs')).realpathSync(workspace).toLowerCase(),
+  );
+  await assert.rejects(
+    adapter.invoke({ ...request, writableWorkspace: workspace, readOnlyWorkspace: workspace }),
+    /one workspace/,
+  );
+  const readOnly = new CliProviderAdapter('t', {
+    executable: 'faketool',
+    worktreeReadArgs: ['--read'],
+    env,
+  });
+  await assert.rejects(
+    readOnly.invoke({ ...request, writableWorkspace: workspace }),
+    /no worktree_write_args/,
+  );
+});

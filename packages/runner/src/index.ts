@@ -147,6 +147,7 @@ export {
   normalizeRepoContextPath,
   renderRepoContextBlock,
   renderWorkspaceNotice,
+  REPO_ACCESS_RANK,
   sha256Hex,
   type RepoAccessMode,
   type RepoAccessPolicy,

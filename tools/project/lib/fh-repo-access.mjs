@@ -8,14 +8,14 @@ import { approverHome, loadKey, loadTrust, promptPassphrase } from './fh-approve
 import { loadRepoAccessPolicy, parseRepoAccessPolicy, repoAccessFor } from './fh-repo-context.mjs';
 
 export const REPO_ACCESS_USAGE = `usage: fh repo-access show
-       fh repo-access set <provider key> <none|snapshot|worktree-read> --by <approver id> --reason "<why, 10+ chars>"
+       fh repo-access set <provider key> <none|snapshot|worktree-read|worktree-write> --by <approver id> --reason "<why, 10+ chars>"
        fh repo-access log
 
 Operator policy for what repository content a provider's models may receive (.freehighlander/repo-access.yaml).
 \`set\` is a human decision: it is signed by an approver and appended to a hash-chained audit log
 (.freehighlander/repo-access.audit.jsonl). Commit both files so the change is reviewed.`;
 
-const MODES = ['none', 'snapshot', 'worktree-read'];
+const MODES = ['none', 'snapshot', 'worktree-read', 'worktree-write'];
 const policyFile = (root) => path.join(root, '.freehighlander', 'repo-access.yaml');
 const auditFile = (root) => path.join(root, '.freehighlander', 'repo-access.audit.jsonl');
 const sha = (text) => createHash('sha256').update(text).digest('hex');
